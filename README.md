@@ -39,6 +39,11 @@ daemon starts it when you dictate (see "GPU memory" below).
 mkdir -p ~/.local/share/cyhm/models
 curl -L -o ~/.local/share/cyhm/models/ggml-large-v3-turbo-q5_0.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+# Voice activity detection (about 1 MB), so silence is not transcribed
+curl -L -o ~/.local/share/cyhm/models/ggml-silero-v5.1.2.bin \
+  https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
+(cd ~/.local/share/cyhm/models && echo \
+  "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf  ggml-silero-v5.1.2.bin" | sha256sum -c)
 # Cleanup LLM
 ollama pull qwen2.5:1.5b   # smallest model that did well; see "Choosing a cleanup model"
 ```

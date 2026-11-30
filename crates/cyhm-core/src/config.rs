@@ -131,6 +131,11 @@ pub struct RecordConfig {
     /// Recording stops by itself after this long.
     #[serde(default = "default_max_seconds")]
     pub max_seconds: u64,
+    /// Clips whose loudest 50 ms stay below this level (in dBFS) are treated
+    /// as silence and never transcribed, since Whisper invents text for
+    /// silence. Applies to 16-bit PCM WAV from any source. `-inf` turns it off.
+    #[serde(default = "default_silence_dbfs")]
+    pub silence_dbfs: f32,
 }
 
 impl Default for RecordConfig {
@@ -139,6 +144,7 @@ impl Default for RecordConfig {
             command: default_record_command(),
             min_seconds: default_min_seconds(),
             max_seconds: default_max_seconds(),
+            silence_dbfs: default_silence_dbfs(),
         }
     }
 }
@@ -232,6 +238,9 @@ fn default_min_seconds() -> f32 {
 }
 fn default_max_seconds() -> u64 {
     300
+}
+fn default_silence_dbfs() -> f32 {
+    -50.0
 }
 fn default_output_method() -> OutputMethod {
     OutputMethod::Type

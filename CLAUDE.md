@@ -40,7 +40,8 @@ Cargo workspace, Rust edition 2024 (let-chains are in use).
   (`config.rs`), STT backends (`stt.rs`, OpenAI-style `/audio/transcriptions`),
   LLM backends (`llm.rs`, OpenAI-style `/chat/completions` plus `claude --print`),
   spoken formatting commands (`format.rs`), the cleanup prompt and reply guard
-  (`prompt.rs`), and the fallback pipeline (`pipeline.rs`). **No audio capture, desktop, or Linux-only code here**: it is
+  (`prompt.rs`), WAV length and loudness (`wav.rs`), and the fallback
+  pipeline (`pipeline.rs`). **No audio capture, desktop, or Linux-only code here**: it is
   meant to be reused by a future Android client.
 - `crates/cyhm-eval` and `eval/`: compares cleanup models. `eval/cases.toml`
   holds the test transcripts and pass criteria; `eval/config.toml` holds one
@@ -166,9 +167,12 @@ Measured VRAM: about 3.3 GB baseline for the desktop; dictating adds about
 which is freed after the idle time or by `cyhm off`. The driver takes a few
 seconds to report memory as free.
 
-Known problem: a silent or near-silent recording makes Whisper hallucinate text
-(it is trained on subtitles), which then gets typed. Needs voice-activity
-detection or a silence check before transcription.
+Silence: Whisper invents text for a silent clip (it is trained on subtitles:
+"Thank you."). Two defences, both verified on `eval/audio/`: `Pipeline::dictate`
+drops a 16-bit WAV whose loudest 50 ms window is below `[record] silence_dbfs`
+(default -50; room noise here is -63) without calling any backend, and
+`whisper-server` runs with `--vad` and the Silero model, which also trims
+silence inside speech. Compressed audio (from a phone) skips the first check.
 
 The next steps are in `PLAN.md`; update it as milestones land.
 

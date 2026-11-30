@@ -8,6 +8,7 @@ pub mod llm;
 pub mod pipeline;
 pub mod prompt;
 pub mod stt;
+pub mod wav;
 
 pub use config::Config;
 pub use pipeline::{Dictation, Pipeline};

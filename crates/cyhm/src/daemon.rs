@@ -15,7 +15,7 @@ use tokio::task::JoinHandle;
 
 use crate::backends::Backends;
 use crate::output;
-use crate::record::{Recording, recording_path, wav_seconds};
+use crate::record::{Recording, recording_path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -190,13 +190,21 @@ impl Daemon {
 
     async fn process(&self, recording: Recording) -> Result<()> {
         let config = self.pipeline.config();
-        let bytes = recording.finish().await?;
-        if wav_seconds(&bytes).is_some_and(|seconds| seconds < config.record.min_seconds) {
+        let audio = Audio::wav(recording.finish().await?);
+        if audio.seconds().is_some_and(|seconds| seconds < config.record.min_seconds) {
             return Ok(());
         }
         let profile = self.status.borrow().profile.clone();
         self.backends.prepare(&profile).await;
-        let dictation = self.pipeline.dictate(&profile, &Audio::wav(bytes)).await?;
+        let dictation = self.pipeline.dictate(&profile, &audio).await?;
+        if dictation.silent {
+            eprintln!(
+                "cyhm: no speech (loudest {:.0} dBFS, below {} dBFS)",
+                dictation.speech_dbfs.unwrap_or(f32::NEG_INFINITY),
+                config.record.silence_dbfs,
+            );
+            return Ok(());
+        }
         for warning in &dictation.warnings {
             eprintln!("cyhm: {warning}");
         }

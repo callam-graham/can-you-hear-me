@@ -193,6 +193,9 @@ fn print_result(dictation: &Dictation, json: bool) -> Result<()> {
     for warning in &dictation.warnings {
         eprintln!("cyhm: {warning}");
     }
+    if dictation.silent {
+        eprintln!("cyhm: no speech (loudest {:.0} dBFS)", dictation.speech_dbfs.unwrap_or(f32::NEG_INFINITY));
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(dictation)?);
     } else {

@@ -24,6 +24,10 @@ pub struct Dictation {
     pub warnings: Vec<String>,
     pub stt_ms: u64,
     pub llm_ms: u64,
+    /// Loudest 50 ms of the clip in dBFS, when it could be measured.
+    pub speech_dbfs: Option<f32>,
+    /// True when the clip was too quiet to transcribe, so `text` is empty.
+    pub silent: bool,
 }
 
 pub struct Pipeline {
@@ -56,8 +60,30 @@ impl Pipeline {
     /// Transcribes and polishes `audio`, starting with `profile` and moving down
     /// the fallback list when a backend fails. A transcript is never thrown
     /// away: if every LLM fails, the raw transcript is returned.
+    ///
+    /// A clip quieter than `[record] silence_dbfs` gives empty text without
+    /// reaching any backend: Whisper invents a sentence for silence.
     pub async fn dictate(&self, profile: &str, audio: &Audio) -> Result<Dictation> {
-        self.run(profile, Some(audio), None).await
+        let level = audio.speech_level().map(|level| level.loudest_dbfs);
+        if let Some(loudest) = level
+            && loudest < self.config.record.silence_dbfs
+        {
+            self.config.profile_chain(profile)?;
+            return Ok(Dictation {
+                text: String::new(),
+                raw: String::new(),
+                profile: profile.to_owned(),
+                polished: false,
+                warnings: Vec::new(),
+                stt_ms: 0,
+                llm_ms: 0,
+                speech_dbfs: level,
+                silent: true,
+            });
+        }
+        let mut dictation = self.run(profile, Some(audio), None).await?;
+        dictation.speech_dbfs = level;
+        Ok(dictation)
     }
 
     /// Polishes text that is already transcribed.
@@ -146,6 +172,8 @@ impl Pipeline {
                 warnings,
                 stt_ms,
                 llm_ms,
+                speech_dbfs: None,
+                silent: false,
             };
             // Nothing was said, or this profile asks for the raw transcript.
             let Some(llm_name) = profile.llm.as_deref().filter(|_| !formatted.is_empty()) else {
@@ -175,6 +203,8 @@ impl Pipeline {
                 warnings,
                 stt_ms,
                 llm_ms: 0,
+                speech_dbfs: None,
+                silent: false,
             }),
             None => Err(anyhow!("every speech-to-text backend failed: {}", warnings.join("; "))),
         }

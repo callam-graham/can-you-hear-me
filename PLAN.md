@@ -5,7 +5,16 @@ per-line cleanup, reply guard, model eval, on-demand backends, `cyhm off`/`on`).
 Milestones are in order: each one makes the next easier to check. Tick items
 off as they land and record anything learned in CLAUDE.md.
 
-## 1. Stop silence from being typed
+## 1. Stop silence from being typed ✅
+
+**Landed 2026-11-30.** Layers 1 and 2 are in; layer 3 was not needed. With
+`whisper-server` alone, a 3 s digital silence came back as "Thank you." and
+room noise as "."; with `--vad`, both give empty text. The cyhm gate drops
+both before transcription (room noise here measures -63 dBFS loudest, so the
+-50 dBFS default has 13 dB of margin). Still to check in milestone 2: a quiet
+but real sentence gets through, and the daemon logs "no speech" for a silent
+`cyhm start`/`stop`. No speech clip is in `eval/audio/` yet, since there was no
+voice to record; add one then.
 
 **Problem.** A silent recording makes Whisper invent a sentence (it learned
 from subtitles: "Thanks for watching", "You're not making any money out of

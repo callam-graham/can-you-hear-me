@@ -33,8 +33,11 @@ base_url = "http://127.0.0.1:8178/v1"
 # Started when you begin recording and stopped once idle (see [on_demand]), so
 # it holds no GPU memory in between. It must listen at base_url. Leave it out
 # to run the server yourself; one already listening is used as it is.
+# --vad skips the silence in a recording with the Silero model (see the
+# README), so Whisper neither transcribes nor invents text for it.
 command = ["whisper-server", "-m", "~/.local/share/cyhm/models/ggml-large-v3-turbo-q5_0.bin",
-           "--host", "127.0.0.1", "--port", "8178", "--inference-path", "/v1/audio/transcriptions"]
+           "--host", "127.0.0.1", "--port", "8178", "--inference-path", "/v1/audio/transcriptions",
+           "--vad", "--vad-model", "~/.local/share/cyhm/models/ggml-silero-v5.1.2.bin", "--suppress-nst"]
 
 [stt.openrouter-whisper]
 kind = "openai"
@@ -99,6 +102,9 @@ idle_seconds = 120
 command = ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16", "{file}"]
 min_seconds = 0.4    # shorter recordings are dropped as accidental presses
 max_seconds = 300
+# Clips whose loudest 50 ms stay below this are dropped as silence before
+# transcription. Room noise here measures about -63 dBFS. "-inf" turns it off.
+silence_dbfs = -50.0
 
 [output]
 method = "type"      # "type", "paste" (clipboard + shortcut), or "clipboard"

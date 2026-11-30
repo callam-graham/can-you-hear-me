@@ -7,6 +7,7 @@ use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
 
 use crate::config::{SttConfig, resolve_secret};
+use crate::wav;
 
 /// An encoded audio clip, passed to the backend as-is.
 #[derive(Debug, Clone)]
@@ -34,6 +35,17 @@ impl Audio {
             other => other,
         };
         Self { bytes, format: format.to_owned() }
+    }
+
+    /// Length in seconds, when the clip is a WAV file.
+    pub fn seconds(&self) -> Option<f32> {
+        wav::seconds(&self.bytes)
+    }
+
+    /// Loudness, when the clip is a 16-bit PCM WAV. Compressed formats (a phone
+    /// may send m4a or ogg) give `None`, and are transcribed unchecked.
+    pub fn speech_level(&self) -> Option<wav::Level> {
+        wav::level(&self.bytes)
     }
 }
 
