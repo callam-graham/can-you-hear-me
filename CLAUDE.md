@@ -96,8 +96,9 @@ Cargo workspace, Rust edition 2024 (let-chains are in use).
 
 ```sh
 cargo build
-cargo test                       # unit tests in config, prompt, stt, record
-cargo clippy --all-targets
+cargo test                       # unit tests, plus mock-server tests of the pipeline and backends
+cargo clippy --all-targets -- -D warnings
+cargo fmt                        # rustfmt.toml: width 110
 cargo run --release -p cyhm-eval            # compare cleanup models (needs Ollama + models)
 cargo run --release -p cyhm-eval -- -p qwen2.5-1.5b -v --case correction
 cargo run -p cyhm -- --config config.example.toml polish "um so hi there"
@@ -147,8 +148,9 @@ Verified on this machine (2026-11-30): recording through `pw-record`,
 transcription on the GPU, cleanup through Ollama, the on-demand start and
 release cycle, `cyhm off`/`on`, and shutdown on SIGTERM. **Not yet verified:
 typing into a real window with `wtype`, and a real spoken dictation** (tests so
-far used silence or background sound). No integration tests cover the
-pipeline's fallback logic or `backends.rs`, and there is no CI.
+far used silence or background sound). `crates/cyhm-core/tests/pipeline.rs` covers the
+fallback rules against mock servers, and `backends.rs` has tests for spawning
+and the hold/release timer. A Forgejo CI workflow exists but has not run yet.
 
 Eval results on 2026-11-30 (31 cases): `qwen2.5:1.5b` 24/31 at 1.2 GB VRAM
 and about 120 ms per line, the default. `gemma3:4b`, `qwen2.5:3b`, and Claude

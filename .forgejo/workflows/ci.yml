@@ -1,0 +1,19 @@
+# Needs a Forgejo runner with the `docker` label. Without one the run stays
+# queued and nothing else is affected.
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: docker
+    container:
+      image: rust:1-bookworm
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      # The tests spawn `sleep` and `false` and bind local ports; no GPU,
+      # Ollama, or whisper-server is needed.
+      - run: cargo test --locked

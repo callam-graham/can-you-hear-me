@@ -87,7 +87,13 @@ focus changes during processing.
 After milestones 1 and 2 pass: fast-forward `main` and push to the Forgejo
 remote (`origin`, on the tailnet).
 
-## 4. Automated tests for the tricky parts
+## 4. Automated tests for the tricky parts ✅ (CI unverified)
+
+**Landed 2026-11-30.** Pipeline and backends tests as listed below; they run in
+about 1.5 s and need no GPU or services. `cargo fmt` is adopted with
+`rustfmt.toml` (width 110, which matched the existing code). The workflow is in
+`.forgejo/workflows/ci.yml` but has not run: the repo is private and there was
+no Forgejo token on this machine to check for a runner with the `docker` label.
 
 **Pipeline fallback** (`cyhm-core`, `tests/pipeline.rs`). Add `axum` as a
 dev-dependency and start mock `/audio/transcriptions` and `/chat/completions`
