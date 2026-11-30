@@ -178,5 +178,5 @@ silence inside speech. Compressed audio (from a phone) skips the first check.
 
 The next steps are in `PLAN.md`; update it as milestones land.
 
-Not built: an Android client, an embedded STT engine (so no separate
-whisper-server is needed), and a Quickshell status widget.
+Not built: an Android client, and an embedded STT engine (so no separate
+whisper-server is needed). The Quickshell widget is in `contrib/quickshell/`.

@@ -32,6 +32,8 @@ pub enum State {
 pub struct Status {
     pub state: State,
     pub profile: String,
+    /// Every configured profile, so a client can offer to switch.
+    pub profiles: Vec<String>,
     /// Why the last dictation failed, cleared when the next one starts.
     pub last_error: Option<String>,
 }
@@ -60,8 +62,12 @@ pub fn socket_path() -> PathBuf {
 
 impl Daemon {
     pub fn new(pipeline: Pipeline) -> Arc<Self> {
-        let status =
-            Status { state: State::Idle, profile: pipeline.config().profile.clone(), last_error: None };
+        let status = Status {
+            state: State::Idle,
+            profile: pipeline.config().profile.clone(),
+            profiles: pipeline.config().profiles.keys().cloned().collect(),
+            last_error: None,
+        };
         Arc::new(Self {
             backends: Backends::new(pipeline.config().clone()),
             pipeline,
