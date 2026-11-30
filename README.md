@@ -31,18 +31,25 @@ cargo install --path crates/cyhm
 mkdir -p ~/.config/cyhm && cp config.example.toml ~/.config/cyhm/config.toml
 ```
 
-Local backends:
+Local models. `whisper-server` needs no setup beyond the model file: the
+daemon starts it when you dictate (see "GPU memory" below).
 
 ```sh
-# Speech to text: whisper.cpp from the official repos; ggml-vulkan adds the GPU backend
-whisper-server -m ggml-large-v3-turbo.bin --port 8178 \
-  --inference-path /v1/audio/transcriptions
+# Speech to text (about 550 MB)
+mkdir -p ~/.local/share/cyhm/models
+curl -L -o ~/.local/share/cyhm/models/ggml-large-v3-turbo-q5_0.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
 # Cleanup LLM
 ollama pull qwen2.5:1.5b   # smallest model that did well; see "Choosing a cleanup model"
 ```
 
-Run `cyhm daemon` (from niri's `spawn-at-startup` or a systemd user unit) and
-bind a key in `~/.config/niri/config.kdl`:
+Run the daemon with the graphical session, and bind keys in
+`~/.config/niri/config.kdl`:
+
+```sh
+cp contrib/systemd/cyhm.service ~/.config/systemd/user/
+systemctl --user enable --now cyhm
+```
 
 ```kdl
 binds {
@@ -50,6 +57,19 @@ binds {
     Mod+Shift+D { spawn "cyhm" "cancel"; }
 }
 ```
+
+## GPU memory
+
+Nothing is loaded while you aren't dictating. When you start recording, the
+daemon starts `whisper-server` (about 0.4 s, hidden while you talk) and has
+Ollama load the cleanup model. Two minutes after the last dictation both are
+released, so idle use is zero. While dictating, the defaults use about 2.3 GB
+of VRAM.
+
+`cyhm off` releases everything at once and ignores dictation (including HTTP
+requests from other devices) until `cyhm on`, for when a game needs the whole
+GPU. The idle time is `[on_demand] idle_seconds`; a backend is managed this way
+when it has a `command` (speech-to-text) or `on_demand = true` (Ollama).
 
 ## Commands
 
@@ -59,6 +79,7 @@ binds {
 | `cyhm serve` | Run only the HTTP API, for a server with no mic or desktop |
 | `cyhm toggle` / `start` / `stop` | Control recording; stopping inserts the text |
 | `cyhm cancel` | Discard the recording or abandon processing |
+| `cyhm off` / `on` | Free all GPU memory and pause dictation / resume |
 | `cyhm status [--follow]` | Status as JSON, optionally one line per change |
 | `cyhm profile [NAME]` | Show or switch the active profile |
 | `cyhm file clip.wav` | Run the pipeline on an audio file, no daemon needed |
@@ -66,7 +87,7 @@ binds {
 
 `cyhm status --follow` is meant for a status bar: each line looks like
 `{"state":"recording","profile":"local","last_error":null}` with `state` one of
-`idle`, `recording`, `processing`. A bar button can run `cyhm toggle`.
+`idle`, `recording`, `processing`, `off`. A bar button can run `cyhm toggle`.
 
 ## Formatting commands
 

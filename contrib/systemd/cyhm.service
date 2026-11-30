@@ -1,0 +1,19 @@
+# Runs `cyhm daemon` with the graphical session, so `wtype` can reach Wayland.
+# Install:  cp contrib/systemd/cyhm.service ~/.config/systemd/user/
+#           systemctl --user enable --now cyhm
+# It starts whisper-server and loads Ollama models itself, only while you
+# dictate (see [on_demand] in the config), so no other units are needed.
+
+[Unit]
+Description=cyhm dictation daemon
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/cyhm daemon
+Restart=on-failure
+# SIGTERM makes cyhm stop whisper-server and unload models before exiting.
+KillMode=mixed
+
+[Install]
+WantedBy=graphical-session.target

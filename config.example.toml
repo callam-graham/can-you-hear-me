@@ -25,12 +25,16 @@ stt = "whisper"
 # --- Speech to text -------------------------------------------------------
 # `kind = "openai"` is any server with POST {base_url}/audio/transcriptions.
 
-# whisper.cpp's server on this machine, for example:
-#   whisper-server -m ggml-large-v3-turbo.bin --port 8178 --inference-path /v1/audio/transcriptions
+# whisper.cpp's server on this machine.
 [stt.whisper]
 kind = "openai"
 base_url = "http://127.0.0.1:8178/v1"
 # language = "en"   # skip auto-detection
+# Started when you begin recording and stopped once idle (see [on_demand]), so
+# it holds no GPU memory in between. It must listen at base_url. Leave it out
+# to run the server yourself; one already listening is used as it is.
+command = ["whisper-server", "-m", "~/.local/share/cyhm/models/ggml-large-v3-turbo-q5_0.bin",
+           "--host", "127.0.0.1", "--port", "8178", "--inference-path", "/v1/audio/transcriptions"]
 
 [stt.openrouter-whisper]
 kind = "openai"
@@ -54,6 +58,8 @@ kind = "openai"
 base_url = "http://127.0.0.1:11434/v1"
 model = "qwen2.5:1.5b"   # see eval/ for how it compares
 extra = { temperature = 0 }   # merged into the request body
+# Ollama only: load the model when recording starts and unload it once idle.
+on_demand = true
 
 # Runs `claude --print` with your existing Claude Code login.
 [llm.claude]
@@ -79,6 +85,13 @@ api_key_env = "OPENROUTER_API_KEY"
 vocabulary = ["niri", "quickshell", "Ollama"]
 # Appended to the cleanup prompt.
 instructions = ""
+
+# --- Freeing GPU memory ---------------------------------------------------
+# On-demand servers and models are released after this long without
+# dictation. `cyhm off` releases them at once and pauses dictation (for a game,
+# say) until `cyhm on`.
+[on_demand]
+idle_seconds = 120
 
 # --- Desktop: recording and text insertion --------------------------------
 # These are the defaults; delete what you don't change.

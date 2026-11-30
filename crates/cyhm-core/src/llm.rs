@@ -18,7 +18,7 @@ pub async fn complete(
     user: &str,
 ) -> Result<String> {
     match config {
-        LlmConfig::Openai { base_url, model, api_key_env, api_key_file, extra, timeout_secs } => {
+        LlmConfig::Openai { base_url, model, api_key_env, api_key_file, extra, timeout_secs, .. } => {
             let mut body = json!({
                 "model": model,
                 "stream": false,

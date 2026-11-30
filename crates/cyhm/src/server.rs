@@ -27,7 +27,7 @@ use cyhm_core::{Audio, Dictation};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::daemon::Daemon;
+use crate::daemon::{Daemon, State as DaemonState};
 
 const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
 
@@ -78,13 +78,20 @@ async fn dictate(
     if body.is_empty() {
         return failure(StatusCode::BAD_REQUEST, "the request body must be audio");
     }
+    if let Some(refusal) = refuse_when_off(&daemon) {
+        return refusal;
+    }
     let profile = match choose_profile(&daemon, params) {
         Ok(profile) => profile,
         Err(message) => return failure(StatusCode::BAD_REQUEST, &message),
     };
     let content_type = headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok());
     let audio = Audio::from_content_type(content_type, body.to_vec());
-    respond(daemon.pipeline.dictate(&profile, &audio).await)
+    daemon.backends.hold();
+    daemon.backends.prepare(&profile).await;
+    let result = daemon.pipeline.dictate(&profile, &audio).await;
+    daemon.backends.release_later();
+    respond(result)
 }
 
 async fn polish(
@@ -92,11 +99,20 @@ async fn polish(
     Query(params): Query<Params>,
     body: String,
 ) -> Response {
+    if let Some(refusal) = refuse_when_off(&daemon) {
+        return refusal;
+    }
     let profile = match choose_profile(&daemon, params) {
         Ok(profile) => profile,
         Err(message) => return failure(StatusCode::BAD_REQUEST, &message),
     };
-    respond(daemon.pipeline.polish(&profile, &body).await)
+    daemon.backends.hold();
+    if let Some(llm) = &daemon.pipeline.config().profiles[&profile].llm {
+        daemon.backends.preload(llm);
+    }
+    let result = daemon.pipeline.polish(&profile, &body).await;
+    daemon.backends.release_later();
+    respond(result)
 }
 
 /// OpenAI-style transcription: a multipart form with `file`, and optionally
@@ -142,7 +158,16 @@ async fn transcriptions(State(daemon): State<Arc<Daemon>>, mut form: Multipart) 
         let message = format!("unknown model `{model}`; stt backends: {}", known.join(", "));
         return failure(StatusCode::BAD_REQUEST, &message);
     };
-    match daemon.pipeline.transcribe_with(&backend, &audio, &hints).await {
+    if let Some(refusal) = refuse_when_off(&daemon) {
+        return refusal;
+    }
+    daemon.backends.hold();
+    if let Err(error) = daemon.backends.prepare_stt(&backend).await {
+        eprintln!("cyhm: starting stt `{backend}`: {error:#}");
+    }
+    let result = daemon.pipeline.transcribe_with(&backend, &audio, &hints).await;
+    daemon.backends.release_later();
+    match result {
         Ok(text) => Json(json!({ "text": text })).into_response(),
         Err(error) => failure(StatusCode::BAD_GATEWAY, &format!("{error:#}")),
     }
@@ -174,7 +199,13 @@ async fn chat_completions(State(daemon): State<Arc<Daemon>>, Json(request): Json
         let message = format!("unknown model `{model}`; llm backends: {}", known.join(", "));
         return failure(StatusCode::BAD_REQUEST, &message);
     };
-    match daemon.pipeline.complete_with(&backend, system, user).await {
+    if let Some(refusal) = refuse_when_off(&daemon) {
+        return refusal;
+    }
+    daemon.backends.hold();
+    let result = daemon.pipeline.complete_with(&backend, system, user).await;
+    daemon.backends.release_later();
+    match result {
         Ok(reply) => Json(json!({
             "object": "chat.completion",
             "model": backend,
@@ -187,6 +218,12 @@ async fn chat_completions(State(daemon): State<Arc<Daemon>>, Json(request): Json
         .into_response(),
         Err(error) => failure(StatusCode::BAD_GATEWAY, &format!("{error:#}")),
     }
+}
+
+/// A 503 while `cyhm off` has released the backends.
+fn refuse_when_off(daemon: &Daemon) -> Option<Response> {
+    (daemon.status.borrow().state == DaemonState::Off)
+        .then(|| failure(StatusCode::SERVICE_UNAVAILABLE, "cyhm is off on this machine"))
 }
 
 /// The requested profile, or the daemon's active one. `Err` is a message for the client.

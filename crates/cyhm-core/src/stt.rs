@@ -49,7 +49,7 @@ pub async fn transcribe(
     vocabulary: &[String],
 ) -> Result<String> {
     match config {
-        SttConfig::Openai { base_url, model, api_key_env, api_key_file, language, timeout_secs } => {
+        SttConfig::Openai { base_url, model, api_key_env, api_key_file, language, timeout_secs, .. } => {
             let file = Part::bytes(audio.bytes.clone())
                 .file_name(format!("audio.{}", audio.format))
                 .mime_str(&format!("audio/{}", audio.format))?;

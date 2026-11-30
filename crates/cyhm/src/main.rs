@@ -1,3 +1,4 @@
+mod backends;
 mod daemon;
 mod output;
 mod record;
@@ -39,6 +40,11 @@ enum Cmd {
     Stop,
     /// Discard the current recording or abandon processing
     Cancel,
+    /// Free all GPU memory now (stop on-demand servers, unload models) and
+    /// ignore dictation until `cyhm on`
+    Off,
+    /// Accept dictation again after `cyhm off`
+    On,
     /// Print the daemon's status as JSON
     Status {
         /// Keep printing a line whenever the status changes
@@ -82,12 +88,20 @@ async fn main() -> Result<()> {
         Cmd::Serve => {
             let pipeline = pipeline()?;
             let server = pipeline.config().server.clone().context("`cyhm serve` needs a [server] section")?;
-            server::serve(Daemon::new(pipeline), &server).await
+            let daemon = Daemon::new(pipeline);
+            let result = tokio::select! {
+                result = server::serve(daemon.clone(), &server) => result,
+                result = shutdown_signal() => result,
+            };
+            daemon.backends.release_now().await;
+            result
         }
         Cmd::Toggle => send("toggle").await,
         Cmd::Start => send("start").await,
         Cmd::Stop => send("stop").await,
         Cmd::Cancel => send("cancel").await,
+        Cmd::Off => send("off").await,
+        Cmd::On => send("on").await,
         Cmd::Status { follow: false } => send("status").await,
         Cmd::Status { follow: true } => send("follow").await,
         Cmd::Profile { name: None } => send("profile").await,
@@ -97,7 +111,13 @@ async fn main() -> Result<()> {
             let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
             let audio = Audio { bytes, format: extension(&path) };
             let profile = run.profile.as_deref().unwrap_or(&pipeline.config().profile);
-            print_result(&pipeline.dictate(profile, &audio).await?, run.json)
+            // Start an on-demand server if nothing is listening yet, and stop
+            // only what was started here; a running daemon's servers are left be.
+            let backends = backends::Backends::new(pipeline.config().clone());
+            backends.prepare(profile).await;
+            let result = pipeline.dictate(profile, &audio).await;
+            backends.stop_servers().await;
+            print_result(&result?, run.json)
         }
         Cmd::Polish { text, run } => {
             let pipeline = pipeline()?;
@@ -122,12 +142,31 @@ async fn run_daemon(pipeline: Pipeline) -> Result<()> {
     eprintln!("cyhm: listening on {}", socket.display());
     let daemon = Daemon::new(pipeline);
     let control = daemon.clone().serve_socket(listener);
-    let result = match server {
-        Some(config) => tokio::try_join!(control, server::serve(daemon.clone(), &config)).map(drop),
-        None => control.await,
+    let services = async {
+        match server {
+            Some(config) => tokio::try_join!(control, server::serve(daemon.clone(), &config)).map(drop),
+            None => control.await,
+        }
+    };
+    let result = tokio::select! {
+        result = services => result,
+        result = shutdown_signal() => result,
     };
     daemon.cancel().await;
+    daemon.backends.release_now().await;
+    std::fs::remove_file(&socket).ok();
     result
+}
+
+/// Waits for Ctrl-C or SIGTERM (what systemd sends), so backends are released on the way out.
+async fn shutdown_signal() -> Result<()> {
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result?,
+        _ = terminate.recv() => {}
+    }
+    eprintln!("cyhm: shutting down");
+    Ok(())
 }
 
 /// Sends one command to the daemon and prints its replies.

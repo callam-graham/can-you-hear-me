@@ -313,6 +313,7 @@ dependencies = [
  "clap",
  "cyhm-core",
  "nix",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

@@ -26,6 +26,8 @@ pub struct Config {
     #[serde(default)]
     pub output: OutputConfig,
     pub server: Option<ServerConfig>,
+    #[serde(default)]
+    pub on_demand: OnDemandConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,6 +53,11 @@ pub enum SttConfig {
         language: Option<String>,
         #[serde(default = "default_timeout")]
         timeout_secs: u64,
+        /// Server to start when it is needed and stop when idle, so it holds
+        /// no memory in between. It must listen at `base_url`. Leave empty to
+        /// run the server yourself.
+        #[serde(default)]
+        command: Vec<String>,
     },
 }
 
@@ -69,6 +76,10 @@ pub enum LlmConfig {
         extra: serde_json::Map<String, serde_json::Value>,
         #[serde(default = "default_timeout")]
         timeout_secs: u64,
+        /// Ollama only: load the model when recording starts and unload it
+        /// when idle, instead of leaving that to Ollama's own timer.
+        #[serde(default)]
+        on_demand: bool,
     },
     /// The `claude` CLI in print mode, using whatever login it already has.
     ClaudeCli {
@@ -177,6 +188,22 @@ impl Default for OutputConfig {
     }
 }
 
+/// When backends marked as on demand are released.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnDemandConfig {
+    /// Stop on-demand servers and unload on-demand models after this long
+    /// without dictation.
+    #[serde(default = "default_idle_seconds")]
+    pub idle_seconds: u64,
+}
+
+impl Default for OnDemandConfig {
+    fn default() -> Self {
+        Self { idle_seconds: default_idle_seconds() }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerConfig {
@@ -190,6 +217,9 @@ pub struct ServerConfig {
 
 fn default_timeout() -> u64 {
     30
+}
+fn default_idle_seconds() -> u64 {
+    120
 }
 fn default_claude_command() -> String {
     "claude".into()
@@ -225,7 +255,8 @@ fn default_notify_command() -> Vec<String> {
     strings(&["notify-send", "--app-name=cyhm", "cyhm"])
 }
 
-fn expand_home(path: &Path) -> PathBuf {
+/// Replaces a leading `~` with the home directory.
+pub fn expand_home(path: &Path) -> PathBuf {
     match (path.strip_prefix("~"), std::env::var_os("HOME")) {
         (Ok(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => path.to_owned(),

@@ -13,6 +13,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
+use crate::backends::Backends;
 use crate::output;
 use crate::record::{Recording, recording_path, wav_seconds};
 
@@ -22,6 +23,8 @@ pub enum State {
     Idle,
     Recording,
     Processing,
+    /// Switched off by `cyhm off`: backends released, dictation refused.
+    Off,
 }
 
 /// What clients see: one JSON line per change.
@@ -41,6 +44,7 @@ enum Session {
 
 pub struct Daemon {
     pub pipeline: Pipeline,
+    pub backends: Arc<Backends>,
     pub status: watch::Sender<Status>,
     session: Mutex<Session>,
     runtime_dir: PathBuf,
@@ -62,6 +66,7 @@ impl Daemon {
             last_error: None,
         };
         Arc::new(Self {
+            backends: Backends::new(pipeline.config().clone()),
             pipeline,
             status: watch::Sender::new(status),
             session: Mutex::new(Session::Idle),
@@ -78,8 +83,12 @@ impl Daemon {
 
     pub async fn start(self: &Arc<Self>) -> Result<()> {
         let mut session = self.session.lock().await;
+        let state = self.status.borrow().state;
+        if state == State::Off {
+            bail!("cyhm is off; run `cyhm on` first");
+        }
         if !matches!(*session, Session::Idle) {
-            bail!("busy: already {:?}", self.status.borrow().state);
+            bail!("busy: already {state:?}");
         }
         let config = &self.pipeline.config().record;
         let recording = Recording::start(&config.command, recording_path(&self.runtime_dir))?;
@@ -92,6 +101,11 @@ impl Daemon {
         });
         *session = Session::Recording { recording: Box::new(recording), timeout };
         self.set_state(State::Recording, None);
+        // Start servers and load models while the user is still talking.
+        self.backends.hold();
+        let backends = self.backends.clone();
+        let profile = self.status.borrow().profile.clone();
+        tokio::spawn(async move { backends.prepare(&profile).await });
         Ok(())
     }
 
@@ -111,6 +125,7 @@ impl Daemon {
             }
             *daemon.session.lock().await = Session::Idle;
             daemon.set_state(State::Idle, error);
+            daemon.backends.release_later();
         }));
         self.set_state(State::Processing, None);
         Ok(())
@@ -123,20 +138,46 @@ impl Daemon {
             State::Idle => self.start().await,
             State::Recording => self.stop().await,
             State::Processing => bail!("busy: still processing the last recording"),
+            State::Off => bail!("cyhm is off; run `cyhm on` first"),
         }
     }
 
     pub async fn cancel(&self) {
         let mut session = self.session.lock().await;
-        match std::mem::replace(&mut *session, Session::Idle) {
-            Session::Idle => {}
+        let was_busy = match std::mem::replace(&mut *session, Session::Idle) {
+            Session::Idle => false,
             Session::Recording { recording, timeout } => {
                 timeout.abort();
                 recording.discard().await;
+                true
             }
-            Session::Processing(task) => task.abort(),
+            // The task's own release is skipped by the abort, so it happens here.
+            Session::Processing(task) => {
+                task.abort();
+                true
+            }
+        };
+        if was_busy {
+            self.backends.release_later();
         }
-        self.set_state(State::Idle, None);
+        if self.status.borrow().state != State::Off {
+            self.set_state(State::Idle, None);
+        }
+    }
+
+    /// Abandons any dictation and frees every on-demand backend now, then
+    /// refuses dictation until `on`.
+    pub async fn turn_off(&self) {
+        self.cancel().await;
+        self.set_state(State::Off, None);
+        self.backends.release_now().await;
+    }
+
+    /// Accepts dictation again. Backends start on the next recording.
+    pub fn turn_on(&self) {
+        if self.status.borrow().state == State::Off {
+            self.set_state(State::Idle, None);
+        }
     }
 
     pub fn set_profile(&self, name: &str) -> Result<()> {
@@ -154,6 +195,7 @@ impl Daemon {
             return Ok(());
         }
         let profile = self.status.borrow().profile.clone();
+        self.backends.prepare(&profile).await;
         let dictation = self.pipeline.dictate(&profile, &Audio::wav(bytes)).await?;
         for warning in &dictation.warnings {
             eprintln!("cyhm: {warning}");
@@ -193,6 +235,14 @@ impl Daemon {
             (Some("stop"), None) => self.stop().await,
             (Some("cancel"), None) => {
                 self.cancel().await;
+                Ok(())
+            }
+            (Some("off"), None) => {
+                self.turn_off().await;
+                Ok(())
+            }
+            (Some("on"), None) => {
+                self.turn_on();
                 Ok(())
             }
             (Some("status"), None) => Ok(()),

@@ -10,6 +10,10 @@ typed into the focused window.
   other target, reaching the desktop or a homelab through the HTTP API and later
   possibly transcribing on the device. Design decisions should keep the phone in
   mind; that is why `cyhm-core` stays platform-independent.
+- **Gaming comes first on the GPU.** The desktop is also used for gaming,
+  which may need all of the VRAM. Hold nothing when idle (backends start on
+  demand and are released after `[on_demand] idle_seconds`), and keep
+  `cyhm off` able to free everything at once.
 - **Smallest model that works.** Pick the smallest cleanup LLM, and the lightest
   STT model, that still give good results. The desktop has 16 GB of VRAM, but
   the goal is to use as little of it as possible, so dictation can sit
@@ -45,12 +49,20 @@ Cargo workspace, Rust edition 2024 (let-chains are in use).
   - `main.rs`: clap CLI. Most subcommands are thin clients that send one line
     to the daemon's Unix socket. `file` and `polish` run the pipeline directly,
     without the daemon.
-  - `daemon.rs`: state machine (`Idle → Recording → Processing → Idle`) behind
+  - `daemon.rs`: state machine (`Idle → Recording → Processing → Idle`, plus
+    `Off`) behind
     a `Mutex<Session>`. Status is published through a `watch` channel. Control
     socket is `$XDG_RUNTIME_DIR/cyhm.sock`; the protocol is one text command
     per connection and JSON-line replies (`follow` streams them).
   - `record.rs`: spawns an external recorder; SIGINT finalises the WAV.
     `wav_seconds` tolerates the bad headers an interrupted recorder leaves.
+  - `backends.rs`: starts on-demand backends when dictation begins and
+    releases them when idle, so no GPU memory is held between dictations.
+    stt backends with a `command` are spawned (with a parent-death signal, so
+    they die with the daemon) and killed; Ollama models with `on_demand = true`
+    are loaded and unloaded through Ollama's `/api/generate`. Callers pair each
+    `hold()` with one `release_later()`; the idle timer runs only when no one
+    holds. `cyhm off` calls `release_now()` and the daemon enters `State::Off`.
   - `output.rs`: delivers text by piping it to external commands (wtype,
     wl-copy) and shows errors with notify-send.
   - `server.rs`: optional axum HTTP API with bearer-token auth.
@@ -120,7 +132,8 @@ need no daemon, mic, or desktop. User config lives at `~/.config/cyhm/config.tom
 
 Arch Linux with the niri Wayland compositor and an AMD RX 6800 XT (16 GB,
 gfx1030). `ollama-rocm` runs as a system service on `127.0.0.1:11434`.
-whisper.cpp is expected as `whisper-server` on port 8178, from the official
+whisper.cpp runs as `whisper-server` on port 8178, started by the daemon on
+demand (startup is about 0.4 s), from the official
 `whisper-cpp` package plus `ggml-vulkan` (a GPU backend plugin loaded from
 `/usr/lib/ggml/`). The HTTP API defaults to port 8177.
 
@@ -129,10 +142,12 @@ packages (or building from this repo) in install instructions and suggestions.
 
 ## Status
 
-As of the first feature commit, it had been tested against mock backends and a
-real `claude` CLI call only. **Audio capture and text insertion have not yet run
-on real hardware.** No integration tests cover the pipeline's fallback logic,
-and there is no CI.
+Verified on this machine (2026-11-30): recording through `pw-record`,
+transcription on the GPU, cleanup through Ollama, the on-demand start and
+release cycle, `cyhm off`/`on`, and shutdown on SIGTERM. **Not yet verified:
+typing into a real window with `wtype`, and a real spoken dictation** (tests so
+far used silence or background sound). No integration tests cover the
+pipeline's fallback logic or `backends.rs`, and there is no CI.
 
 Eval results on 2026-11-30 (31 cases): `qwen2.5:1.5b` 24/31 at 1.2 GB VRAM
 and about 120 ms per line, the default. `gemma3:4b`, `qwen2.5:3b`, and Claude
@@ -145,6 +160,15 @@ speaker's own words.
 reshuffle which cases pass (±2). At this model size, prefer fixes in code
 (formatting, line splitting, the reply guard) over prompt growth, and always
 check prompt changes with `cyhm-eval` on the default model.
+
+Measured VRAM: about 3.3 GB baseline for the desktop; dictating adds about
+2.3 GB (`whisper-server` 0.8 GB, `qwen2.5:1.5b` 1.2 GB, plus buffers), all of
+which is freed after the idle time or by `cyhm off`. The driver takes a few
+seconds to report memory as free.
+
+Known problem: a silent or near-silent recording makes Whisper hallucinate text
+(it is trained on subtitles), which then gets typed. Needs voice-activity
+detection or a silence check before transcription.
 
 Not built: an Android client, an embedded STT engine (so no separate
 whisper-server is needed), and a Quickshell status widget.
