@@ -193,7 +193,10 @@ impl Daemon {
 
     async fn process(&self, recording: Recording) -> Result<()> {
         let config = self.pipeline.config();
-        let audio = Audio::wav(recording.finish().await?);
+        let Some(bytes) = recording.finish(config.record.min_seconds).await? else {
+            return Ok(());
+        };
+        let audio = Audio::wav(bytes);
         if audio.seconds().is_some_and(|seconds| seconds < config.record.min_seconds) {
             return Ok(());
         }
