@@ -1,0 +1,216 @@
+//! HTTP API for devices that record audio themselves, such as a phone.
+//!
+//! `POST /v1/dictate` takes an audio body and `POST /v1/polish` a text body;
+//! both return a `Dictation` as JSON. `?profile=NAME` overrides the daemon's
+//! active profile.
+//!
+//! The server is also a gateway to its own backends, in the shape other
+//! devices already speak: `POST /v1/audio/transcriptions` and
+//! `POST /v1/chat/completions`. There `model` names one of this server's `stt`
+//! or `llm` backends; left empty, the active profile's backend is used. A
+//! device can therefore list this server under `kind = "openai"`.
+//!
+//! Every request needs `Authorization: Bearer <token>`.
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Multipart, Query, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use cyhm_core::config::ServerConfig;
+use cyhm_core::{Audio, Dictation};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::daemon::Daemon;
+
+const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Params {
+    profile: Option<String>,
+}
+
+pub async fn serve(daemon: Arc<Daemon>, config: &ServerConfig) -> Result<()> {
+    let token: Arc<str> = config.token()?.into();
+    let app = Router::new()
+        .route("/v1/dictate", post(dictate))
+        .route("/v1/polish", post(polish))
+        .route("/v1/audio/transcriptions", post(transcriptions))
+        .route("/v1/chat/completions", post(chat_completions))
+        .route("/v1/health", get(|| async { Json(json!({ "ok": true })) }))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn(move |request: Request, next: Next| {
+            let token = token.clone();
+            async move {
+                let sent = request
+                    .headers()
+                    .get(header::AUTHORIZATION)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.strip_prefix("Bearer "));
+                if sent.is_some_and(|sent| constant_time_eq(sent.as_bytes(), token.as_bytes())) {
+                    next.run(request).await
+                } else {
+                    failure(StatusCode::UNAUTHORIZED, "missing or wrong bearer token")
+                }
+            }
+        }))
+        .with_state(daemon);
+    let listener = tokio::net::TcpListener::bind(&config.listen)
+        .await
+        .with_context(|| format!("binding {}", config.listen))?;
+    eprintln!("cyhm: HTTP API on http://{}", listener.local_addr()?);
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn dictate(
+    State(daemon): State<Arc<Daemon>>,
+    Query(params): Query<Params>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if body.is_empty() {
+        return failure(StatusCode::BAD_REQUEST, "the request body must be audio");
+    }
+    let profile = match choose_profile(&daemon, params) {
+        Ok(profile) => profile,
+        Err(message) => return failure(StatusCode::BAD_REQUEST, &message),
+    };
+    let content_type = headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok());
+    let audio = Audio::from_content_type(content_type, body.to_vec());
+    respond(daemon.pipeline.dictate(&profile, &audio).await)
+}
+
+async fn polish(
+    State(daemon): State<Arc<Daemon>>,
+    Query(params): Query<Params>,
+    body: String,
+) -> Response {
+    let profile = match choose_profile(&daemon, params) {
+        Ok(profile) => profile,
+        Err(message) => return failure(StatusCode::BAD_REQUEST, &message),
+    };
+    respond(daemon.pipeline.polish(&profile, &body).await)
+}
+
+/// OpenAI-style transcription: a multipart form with `file`, and optionally
+/// `model` (an stt backend name) and `prompt` (spelling hints).
+async fn transcriptions(State(daemon): State<Arc<Daemon>>, mut form: Multipart) -> Response {
+    let mut audio = None;
+    let mut model = String::new();
+    let mut hints = Vec::new();
+    loop {
+        let field = match form.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(error) => return failure(StatusCode::BAD_REQUEST, &error.to_string()),
+        };
+        let name = field.name().unwrap_or_default().to_owned();
+        let format = field
+            .file_name()
+            .and_then(|file| file.rsplit_once('.'))
+            .map(|(_, extension)| extension.to_ascii_lowercase());
+        let bytes = match field.bytes().await {
+            Ok(bytes) => bytes,
+            Err(error) => return failure(StatusCode::BAD_REQUEST, &error.to_string()),
+        };
+        match name.as_str() {
+            "file" => {
+                audio = Some(Audio { bytes: bytes.to_vec(), format: format.unwrap_or("wav".into()) });
+            }
+            "model" => model = String::from_utf8_lossy(&bytes).trim().to_owned(),
+            "prompt" => hints.push(String::from_utf8_lossy(&bytes).into_owned()),
+            _ => {}
+        }
+    }
+    let Some(audio) = audio.filter(|audio| !audio.bytes.is_empty()) else {
+        return failure(StatusCode::BAD_REQUEST, "the form needs an audio `file` part");
+    };
+    let config = daemon.pipeline.config();
+    let backend = if model.is_empty() {
+        config.profiles[&daemon.status.borrow().profile].stt.clone()
+    } else if config.stt.contains_key(&model) {
+        model
+    } else {
+        let known: Vec<_> = config.stt.keys().map(String::as_str).collect();
+        let message = format!("unknown model `{model}`; stt backends: {}", known.join(", "));
+        return failure(StatusCode::BAD_REQUEST, &message);
+    };
+    match daemon.pipeline.transcribe_with(&backend, &audio, &hints).await {
+        Ok(text) => Json(json!({ "text": text })).into_response(),
+        Err(error) => failure(StatusCode::BAD_GATEWAY, &format!("{error:#}")),
+    }
+}
+
+/// OpenAI-style chat completion, limited to what dictation cleanup sends: one
+/// optional system message and one user message, both plain strings.
+async fn chat_completions(State(daemon): State<Arc<Daemon>>, Json(request): Json<Value>) -> Response {
+    let message = |role: &str| {
+        request["messages"].as_array().into_iter().flatten().rev().find_map(|message| {
+            (message["role"] == role).then(|| message["content"].as_str()).flatten()
+        })
+    };
+    let Some(user) = message("user") else {
+        return failure(StatusCode::BAD_REQUEST, "`messages` needs a user message with string content");
+    };
+    let system = message("system").unwrap_or_default();
+    let model = request["model"].as_str().unwrap_or_default();
+    let config = daemon.pipeline.config();
+    let backend = if model.is_empty() {
+        match config.profiles[&daemon.status.borrow().profile].llm.clone() {
+            Some(backend) => backend,
+            None => return failure(StatusCode::BAD_REQUEST, "the active profile has no llm; set `model`"),
+        }
+    } else if config.llm.contains_key(model) {
+        model.to_owned()
+    } else {
+        let known: Vec<_> = config.llm.keys().map(String::as_str).collect();
+        let message = format!("unknown model `{model}`; llm backends: {}", known.join(", "));
+        return failure(StatusCode::BAD_REQUEST, &message);
+    };
+    match daemon.pipeline.complete_with(&backend, system, user).await {
+        Ok(reply) => Json(json!({
+            "object": "chat.completion",
+            "model": backend,
+            "choices": [{
+                "index": 0,
+                "finish_reason": "stop",
+                "message": { "role": "assistant", "content": reply.trim() },
+            }],
+        }))
+        .into_response(),
+        Err(error) => failure(StatusCode::BAD_GATEWAY, &format!("{error:#}")),
+    }
+}
+
+/// The requested profile, or the daemon's active one. `Err` is a message for the client.
+fn choose_profile(daemon: &Daemon, params: Params) -> Result<String, String> {
+    match params.profile {
+        Some(name) if !daemon.pipeline.config().profiles.contains_key(&name) => {
+            Err(format!("unknown profile `{name}`"))
+        }
+        Some(name) => Ok(name),
+        None => Ok(daemon.status.borrow().profile.clone()),
+    }
+}
+
+fn respond(result: Result<Dictation>) -> Response {
+    match result {
+        Ok(dictation) => Json(dictation).into_response(),
+        Err(error) => failure(StatusCode::BAD_GATEWAY, &format!("{error:#}")),
+    }
+}
+
+fn failure(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
+}

@@ -1,0 +1,14 @@
+[package]
+name = "cyhm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", features = ["multipart"] }
+clap = { version = "4.6.10", features = ["derive"] }
+cyhm-core = { version = "0.1.0", path = "../cyhm-core" }
+nix = { version = "0.32.0", features = ["signal"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["full"] }

@@ -1,0 +1,105 @@
+# Copy to ~/.config/cyhm/config.toml.
+
+# Profile used at startup. Switch at runtime with `cyhm profile <name>`.
+profile = "local"
+# Tried in order when the active profile's backends fail.
+fallback = ["claude", "openrouter"]
+
+# A profile pairs a speech-to-text backend with an LLM that cleans up the
+# transcript. Leave `llm` out to insert the raw transcript.
+[profiles.local]
+stt = "whisper"
+llm = "ollama"
+
+[profiles.claude]
+stt = "whisper"
+llm = "claude"
+
+[profiles.openrouter]
+stt = "openrouter-whisper"
+llm = "openrouter"
+
+[profiles.raw]
+stt = "whisper"
+
+# --- Speech to text -------------------------------------------------------
+# `kind = "openai"` is any server with POST {base_url}/audio/transcriptions.
+
+# whisper.cpp's server on this machine, for example:
+#   whisper-server -m ggml-large-v3-turbo.bin --port 8178 --inference-path /v1/audio/transcriptions
+[stt.whisper]
+kind = "openai"
+base_url = "http://127.0.0.1:8178/v1"
+# language = "en"   # skip auto-detection
+
+[stt.openrouter-whisper]
+kind = "openai"
+base_url = "https://openrouter.ai/api/v1"
+model = "openai/whisper-large-v3-turbo"
+api_key_env = "OPENROUTER_API_KEY"   # or: api_key_file = "~/.config/cyhm/openrouter.key"
+
+# Another machine running `cyhm serve` (see "A homelab server as a backend" in
+# the README). `model` picks one of that server's stt backends; empty uses its
+# active profile's.
+# [stt.homelab]
+# kind = "openai"
+# base_url = "http://homelab:8177/v1"
+# api_key_file = "~/.config/cyhm/server.token"
+
+# --- Cleanup LLMs ---------------------------------------------------------
+# `kind = "openai"` is any server with POST {base_url}/chat/completions.
+
+[llm.ollama]
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+model = "gemma3:4b"
+extra = { temperature = 0 }   # merged into the request body
+
+# Runs `claude --print` with your existing Claude Code login.
+[llm.claude]
+kind = "claude-cli"
+model = "haiku"
+
+[llm.openrouter]
+kind = "openai"
+base_url = "https://openrouter.ai/api/v1"
+model = "google/gemini-2.5-flash-lite"   # any small, fast chat model
+api_key_env = "OPENROUTER_API_KEY"
+
+# The `claude` CLI on another machine running `cyhm serve`.
+# [llm.homelab-claude]
+# kind = "openai"
+# base_url = "http://homelab:8177/v1"
+# model = "claude"
+# api_key_file = "~/.config/cyhm/server.token"
+
+# --- Cleanup behaviour ----------------------------------------------------
+[polish]
+# Spellings to prefer. Also passed to the transcriber as a hint.
+vocabulary = ["niri", "quickshell", "Ollama"]
+# Appended to the cleanup prompt.
+instructions = ""
+
+# --- Desktop: recording and text insertion --------------------------------
+# These are the defaults; delete what you don't change.
+[record]
+command = ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16", "{file}"]
+min_seconds = 0.4    # shorter recordings are dropped as accidental presses
+max_seconds = 300
+
+[output]
+method = "type"      # "type", "paste" (clipboard + shortcut), or "clipboard"
+type_command = ["wtype", "-"]
+copy_command = ["wl-copy"]
+paste_command = ["wtype", "-M", "ctrl", "v", "-m", "ctrl"]
+append = ""          # e.g. " " to keep dictating sentence after sentence
+
+# --- HTTP API for other devices (optional) ---------------------------------
+# POST /v1/dictate with an audio body, or /v1/polish with a text body. Also
+# serves this machine's backends at /v1/audio/transcriptions and
+# /v1/chat/completions. `cyhm serve` runs this without the desktop parts.
+# Bind to a LAN or Tailscale address to reach it from other devices; traffic
+# is plain HTTP, so keep it on a network you trust.
+# [server]
+# listen = "127.0.0.1:8177"
+# token_file = "~/.config/cyhm/server.token"   # or: token_env = "CYHM_SERVER_TOKEN"
