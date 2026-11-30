@@ -2,9 +2,12 @@
 name = "cyhm-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+futures-util = "0.3.34"
+regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "multipart"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

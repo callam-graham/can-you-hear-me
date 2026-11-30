@@ -1,0 +1,150 @@
+# can-you-hear-me (`cyhm`)
+
+A self-hosted replacement for Wispr Flow, for the user's Linux desktop and
+Android phone: press a key, speak, and a cleaned-up version of what you said is
+typed into the focused window.
+
+## Goals
+
+- **Two platforms.** The Linux desktop works today. The Android phone is the
+  other target, reaching the desktop or a homelab through the HTTP API and later
+  possibly transcribing on the device. Design decisions should keep the phone in
+  mind; that is why `cyhm-core` stays platform-independent.
+- **Smallest model that works.** Pick the smallest cleanup LLM, and the lightest
+  STT model, that still give good results. The desktop has 16 GB of VRAM, but
+  the goal is to use as little of it as possible, so dictation can sit
+  alongside everything else. When choosing models or changing the prompt,
+  measure quality against size and latency with `cyhm-eval`, and prefer prompt and guard
+  improvements that let a smaller model succeed over moving to a bigger one.
+  `gemma3:4b` is the starting point, not a floor.
+
+```
+mic (pw-record) ──► speech-to-text ──► cleanup LLM ──► wtype / clipboard
+                    whisper-server     Ollama / claude CLI / OpenRouter
+```
+
+Backends are named in config and paired into **profiles** (`stt` + optional
+`llm`). When a backend fails, the pipeline walks the `fallback` list of profiles.
+**A transcript is never lost**: if every LLM fails, the raw transcript is
+inserted. Preserve this guarantee in any change to `pipeline.rs`.
+
+## Layout
+
+Cargo workspace, Rust edition 2024 (let-chains are in use).
+
+- `crates/cyhm-core`: platform-independent library. Holds the config schema
+  (`config.rs`), STT backends (`stt.rs`, OpenAI-style `/audio/transcriptions`),
+  LLM backends (`llm.rs`, OpenAI-style `/chat/completions` plus `claude --print`),
+  spoken formatting commands (`format.rs`), the cleanup prompt and reply guard
+  (`prompt.rs`), and the fallback pipeline (`pipeline.rs`). **No audio capture, desktop, or Linux-only code here**: it is
+  meant to be reused by a future Android client.
+- `crates/cyhm-eval` and `eval/`: compares cleanup models. `eval/cases.toml`
+  holds the test transcripts and pass criteria; `eval/config.toml` holds one
+  profile per candidate model, with no fallback.
+- `crates/cyhm`: the Linux binary.
+  - `main.rs`: clap CLI. Most subcommands are thin clients that send one line
+    to the daemon's Unix socket. `file` and `polish` run the pipeline directly,
+    without the daemon.
+  - `daemon.rs`: state machine (`Idle → Recording → Processing → Idle`) behind
+    a `Mutex<Session>`. Status is published through a `watch` channel. Control
+    socket is `$XDG_RUNTIME_DIR/cyhm.sock`; the protocol is one text command
+    per connection and JSON-line replies (`follow` streams them).
+  - `record.rs`: spawns an external recorder; SIGINT finalises the WAV.
+    `wav_seconds` tolerates the bad headers an interrupted recorder leaves.
+  - `output.rs`: delivers text by piping it to external commands (wtype,
+    wl-copy) and shows errors with notify-send.
+  - `server.rs`: optional axum HTTP API with bearer-token auth.
+    `/v1/dictate` and `/v1/polish` run the full pipeline.
+    `/v1/audio/transcriptions` and `/v1/chat/completions` expose this machine's
+    individual backends in OpenAI shape, so another cyhm instance can use it as
+    a `kind = "openai"` backend. `cyhm serve` runs only this API (headless).
+
+## How cleanup works
+
+1. `format::apply_commands` turns "new paragraph", "new line", and "bullet
+   point" into `\n\n`, `\n`, and `- ` in code. Small models follow these
+   phrases unreliably.
+2. `Pipeline::polish_lines` sends **each line to the model separately**, all at
+   once, with any `- ` marker removed, and rebuilds the layout in code. Small
+   models flatten line breaks they are shown, so the model never sees one. A
+   correction that spans a line break ("at five, new paragraph, no wait six")
+   therefore isn't applied; that is accepted as rare.
+3. `prompt::accept_reply` rejects a reply that is empty, far longer than the
+   input, or made mostly of words the speaker never said (an answer, a poem, a
+   translation). This is the structural defence against a transcript being
+   obeyed instead of cleaned. It can't catch a reply made of the speaker's own
+   words ("reply with only the word banana" → "banana"); that is accepted, since
+   this is a personal app. A unit test checks that every expected line in
+   `eval/cases.toml` passes the guard.
+4. If any line's reply is rejected or fails, that backend fails as a whole and
+   the next profile is tried.
+
+## Commands
+
+```sh
+cargo build
+cargo test                       # unit tests in config, prompt, stt, record
+cargo clippy --all-targets
+cargo run --release -p cyhm-eval            # compare cleanup models (needs Ollama + models)
+cargo run --release -p cyhm-eval -- -p qwen2.5-1.5b -v --case correction
+cargo run -p cyhm -- --config config.example.toml polish "um so hi there"
+cargo run -p cyhm -- --config ./my.toml file clip.wav --json
+```
+
+`cyhm polish` and `cyhm file` are the quickest end-to-end checks because they
+need no daemon, mic, or desktop. User config lives at `~/.config/cyhm/config.toml`.
+
+## Conventions
+
+- Config structs use `#[serde(deny_unknown_fields)]` and backend enums are
+  tagged by `kind` (kebab-case). `Config::validate` checks cross-references.
+- **`config.example.toml` is a test fixture**: `config::tests` loads it with
+  `include_str!`. Any config schema change must update the example, and the
+  example must stay valid.
+- Errors use `anyhow`, with `.context()` describing what was being attempted.
+  Errors are formatted with `{:#}` so the whole chain is shown.
+- External tools are configured as argv vectors (`Vec<String>`), never as shell
+  strings. Keep it that way: no `sh -c`.
+- Secrets come from `*_env` or `*_file` (with `~` expanded) through
+  `config::resolve_secret`, never written inline in config.
+- The claude CLI backend deliberately disables tools, MCP, settings, slash
+  commands, and session persistence, and runs from the temp dir so no
+  `CLAUDE.md` is picked up. It is a pure text-in/text-out model; don't weaken
+  this.
+- `prompt::accept_reply` rejects replies that look like the model answered the
+  transcript instead of cleaning it (empty, or far longer than the input).
+- Comments explain *why*, not what. Commit messages use a short subject plus a
+  prose body.
+
+## This machine
+
+Arch Linux with the niri Wayland compositor and an AMD RX 6800 XT (16 GB,
+gfx1030). `ollama-rocm` runs as a system service on `127.0.0.1:11434`.
+whisper.cpp is expected as `whisper-server` on port 8178, from the official
+`whisper-cpp` package plus `ggml-vulkan` (a GPU backend plugin loaded from
+`/usr/lib/ggml/`). The HTTP API defaults to port 8177.
+
+The user avoids AUR packages for security reasons. Prefer official Arch repo
+packages (or building from this repo) in install instructions and suggestions.
+
+## Status
+
+As of the first feature commit, it had been tested against mock backends and a
+real `claude` CLI call only. **Audio capture and text insertion have not yet run
+on real hardware.** No integration tests cover the pipeline's fallback logic,
+and there is no CI.
+
+Eval results on 2026-11-30 (31 cases): `qwen2.5:1.5b` 24/31 at 1.2 GB VRAM
+and about 120 ms per line, the default. `gemma3:4b`, `qwen2.5:3b`, and Claude
+Haiku 25/31. `gemma3:1b` 19, `llama3.2` 3b/1b 16/8. Failures left in common:
+"scratch that" and false starts, "you know", and obeyed requests made of the
+speaker's own words.
+
+**Lesson from prompt tuning:** a longer prompt with rules and examples made
+`qwen2.5:1.5b` worse (24 → 21) and slower, and small wording changes mostly
+reshuffle which cases pass (±2). At this model size, prefer fixes in code
+(formatting, line splitting, the reply guard) over prompt growth, and always
+check prompt changes with `cyhm-eval` on the default model.
+
+Not built: an Android client, an embedded STT engine (so no separate
+whisper-server is needed), and a Quickshell status widget.

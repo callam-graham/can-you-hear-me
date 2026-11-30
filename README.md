@@ -1,8 +1,13 @@
 # can-you-hear-me
 
-Self-hosted dictation: press a key, talk, and lightly edited text is typed into
+Self-hosted dictation, meant as a replacement for Wispr Flow on a Linux desktop
+and an Android phone: press a key, talk, and lightly edited text is typed into
 the focused window. Speech-to-text and the cleanup LLM are swappable backends,
 grouped into profiles with automatic fallback.
+
+The local setup aims to be light. The cleanup model should be the smallest one
+that still does the job well, so dictation can run alongside everything else on
+the GPU instead of taking it over.
 
 ```
 mic ──► speech-to-text ──► cleanup LLM ──► typed into the focused window
@@ -21,7 +26,7 @@ mic ──► speech-to-text ──► cleanup LLM ──► typed into the focu
 ## Desktop setup (Arch, niri)
 
 ```sh
-sudo pacman -S pipewire wtype wl-clipboard libnotify ollama
+sudo pacman -S pipewire wtype wl-clipboard libnotify ollama whisper-cpp ggml-vulkan
 cargo install --path crates/cyhm
 mkdir -p ~/.config/cyhm && cp config.example.toml ~/.config/cyhm/config.toml
 ```
@@ -29,11 +34,11 @@ mkdir -p ~/.config/cyhm && cp config.example.toml ~/.config/cyhm/config.toml
 Local backends:
 
 ```sh
-# Speech to text: whisper.cpp built with Vulkan (AUR: whisper.cpp-vulkan)
+# Speech to text: whisper.cpp from the official repos; ggml-vulkan adds the GPU backend
 whisper-server -m ggml-large-v3-turbo.bin --port 8178 \
   --inference-path /v1/audio/transcriptions
 # Cleanup LLM
-ollama pull gemma3:4b
+ollama pull qwen2.5:1.5b   # smallest model that did well; see "Choosing a cleanup model"
 ```
 
 Run `cyhm daemon` (from niri's `spawn-at-startup` or a systemd user unit) and
@@ -62,6 +67,28 @@ binds {
 `cyhm status --follow` is meant for a status bar: each line looks like
 `{"state":"recording","profile":"local","last_error":null}` with `state` one of
 `idle`, `recording`, `processing`. A bar button can run `cyhm toggle`.
+
+## Formatting commands
+
+Say "new paragraph", "new line", or "bullet point" (also "next bullet") while
+dictating. These are turned into blank lines, line breaks, and `- ` list items
+in code rather than by the model, so they work the same with every backend.
+Each line is then cleaned up separately, and the layout is put back together
+afterwards. The flip side is that these phrases cannot be dictated literally.
+
+## Choosing a cleanup model
+
+`cyhm-eval` runs the transcripts in `eval/cases.toml` through each model in
+`eval/config.toml` and reports pass rate, similarity to the expected text,
+latency, and the VRAM Ollama reports:
+
+```sh
+cargo run --release -p cyhm-eval                         # every model
+cargo run --release -p cyhm-eval -- -p qwen2.5-1.5b -v   # one model, every reply
+```
+
+Pull the models first (`ollama pull qwen2.5:1.5b`, ...). The goal is the
+smallest model that passes, not the best-scoring one.
 
 ## Backends
 

@@ -52,7 +52,7 @@ api_key_env = "OPENROUTER_API_KEY"   # or: api_key_file = "~/.config/cyhm/openro
 [llm.ollama]
 kind = "openai"
 base_url = "http://127.0.0.1:11434/v1"
-model = "gemma3:4b"
+model = "qwen2.5:1.5b"   # see eval/ for how it compares
 extra = { temperature = 0 }   # merged into the request body
 
 # Runs `claude --print` with your existing Claude Code login.

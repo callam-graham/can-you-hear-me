@@ -3,6 +3,7 @@
 //! text insertion, so the desktop daemon and a future Android app can share it.
 
 pub mod config;
+pub mod format;
 pub mod llm;
 pub mod pipeline;
 pub mod prompt;

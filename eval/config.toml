@@ -1,0 +1,86 @@
+# Profiles compared by `cargo run -p cyhm-eval`. Each pairs the cleanup prompt
+# with one candidate model. There is no fallback, so a failing model counts as
+# a failure instead of being covered by another.
+#
+# Only text cleanup is tested, so the stt backend is never called; profiles
+# need one to be valid.
+
+profile = "gemma3-4b"
+fallback = []
+
+[stt.unused]
+kind = "openai"
+base_url = "http://127.0.0.1:8178/v1"
+
+[profiles.gemma3-1b]
+stt = "unused"
+llm = "gemma3-1b"
+
+[profiles.gemma3-4b]
+stt = "unused"
+llm = "gemma3-4b"
+
+[profiles."llama3.2-1b"]
+stt = "unused"
+llm = "llama3.2-1b"
+
+[profiles."llama3.2-3b"]
+stt = "unused"
+llm = "llama3.2-3b"
+
+[profiles."qwen2.5-1.5b"]
+stt = "unused"
+llm = "qwen2.5-1.5b"
+
+[profiles."qwen2.5-3b"]
+stt = "unused"
+llm = "qwen2.5-3b"
+
+[profiles.claude-haiku]
+stt = "unused"
+llm = "claude-haiku"
+
+[llm.gemma3-1b]
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+model = "gemma3:1b"
+extra = { temperature = 0 }
+
+[llm.gemma3-4b]
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+model = "gemma3:4b"
+extra = { temperature = 0 }
+
+[llm."llama3.2-1b"]
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+model = "llama3.2:1b"
+extra = { temperature = 0 }
+
+[llm."llama3.2-3b"]
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+model = "llama3.2:3b"
+extra = { temperature = 0 }
+
+[llm."qwen2.5-1.5b"]
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen2.5:1.5b"
+extra = { temperature = 0 }
+
+[llm."qwen2.5-3b"]
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen2.5:3b"
+extra = { temperature = 0 }
+
+# A reference point: larger and remote, so not a local candidate.
+[llm.claude-haiku]
+kind = "claude-cli"
+model = "haiku"
+
+[polish]
+vocabulary = []
+instructions = ""
