@@ -51,7 +51,10 @@ async fn transcriptions(State(mock): State<Arc<Mock>>) -> Result<Json<Value>, St
     }
 }
 
-async fn completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
+async fn completions(
+    State(mock): State<Arc<Mock>>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
     mock.hits.fetch_add(1, Ordering::SeqCst);
     let user = body["messages"][1]["content"].as_str().unwrap_or_default();
     let line = user.trim_start_matches("<transcript>\n").trim_end_matches("\n</transcript>").to_owned();
@@ -61,7 +64,8 @@ async fn completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> 
         Behaviour::Hang => std::future::pending().await,
         Behaviour::AnswerLinesWith(word) if line.contains(word) => {
             "Certainly! Here is a short poem about the sea, with waves that crash upon the shore \
-             and gulls that wheel above the harbour while the fishing boats come home.".to_owned()
+             and gulls that wheel above the harbour while the fishing boats come home."
+                .to_owned()
         }
         _ => line.replace("um ", ""),
     };
@@ -96,7 +100,9 @@ fn config(stt: &[(&str, &str)], llm: &[(&str, &str)], profiles: &[(&str, &str, &
         text += &format!("[stt.{name}]\nkind = \"openai\"\nbase_url = \"{url}\"\ntimeout_secs = 1\n");
     }
     for (name, url) in llm {
-        text += &format!("[llm.{name}]\nkind = \"openai\"\nbase_url = \"{url}\"\nmodel = \"m\"\ntimeout_secs = 1\n");
+        text += &format!(
+            "[llm.{name}]\nkind = \"openai\"\nbase_url = \"{url}\"\nmodel = \"m\"\ntimeout_secs = 1\n"
+        );
     }
     Pipeline::new(Config::parse(&text).unwrap()).unwrap()
 }

@@ -100,8 +100,7 @@ pub fn resolve_secret(env: Option<&str>, file: Option<&Path>) -> Result<Option<S
     }
     if let Some(path) = file {
         let path = expand_home(path);
-        let secret = std::fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let secret = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
         return Ok(Some(secret.trim().to_owned()));
     }
     Ok(None)
@@ -282,8 +281,8 @@ impl Config {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading config {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading config {}", path.display()))?;
         Self::parse(&text).with_context(|| format!("in config {}", path.display()))
     }
 
@@ -314,10 +313,8 @@ impl Config {
 
     /// The given profile followed by the fallbacks, without repeats.
     pub fn profile_chain(&self, first: &str) -> Result<Vec<&str>> {
-        let (first, _) = self
-            .profiles
-            .get_key_value(first)
-            .ok_or_else(|| anyhow!("unknown profile `{first}`"))?;
+        let (first, _) =
+            self.profiles.get_key_value(first).ok_or_else(|| anyhow!("unknown profile `{first}`"))?;
         let mut chain = vec![first.as_str()];
         for name in &self.fallback {
             if !chain.contains(&name.as_str()) {

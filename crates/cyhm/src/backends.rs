@@ -231,9 +231,7 @@ fn spawn(command: &[String]) -> Result<Child> {
     command.kill_on_drop(true);
     // SAFETY: prctl is async-signal-safe, and nothing else runs before exec.
     unsafe {
-        command.pre_exec(|| {
-            nix::sys::prctl::set_pdeathsig(Signal::SIGTERM).map_err(std::io::Error::from)
-        });
+        command.pre_exec(|| nix::sys::prctl::set_pdeathsig(Signal::SIGTERM).map_err(std::io::Error::from));
     }
     command.spawn().with_context(|| format!("starting `{}`", program.to_string_lossy()))
 }
@@ -421,6 +419,9 @@ mod tests {
         backends.release_now().await;
         let seen = seen.lock().unwrap().clone();
         // Loading outlives the idle time by a minute, in case the daemon dies.
-        assert_eq!(seen, [json!({ "model": "m", "keep_alive": "180s" }), json!({ "model": "m", "keep_alive": 0 })]);
+        assert_eq!(
+            seen,
+            [json!({ "model": "m", "keep_alive": "180s" }), json!({ "model": "m", "keep_alive": 0 })]
+        );
     }
 }

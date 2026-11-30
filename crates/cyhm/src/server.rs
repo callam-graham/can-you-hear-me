@@ -94,11 +94,7 @@ async fn dictate(
     respond(result)
 }
 
-async fn polish(
-    State(daemon): State<Arc<Daemon>>,
-    Query(params): Query<Params>,
-    body: String,
-) -> Response {
+async fn polish(State(daemon): State<Arc<Daemon>>, Query(params): Query<Params>, body: String) -> Response {
     if let Some(refusal) = refuse_when_off(&daemon) {
         return refusal;
     }
@@ -177,9 +173,12 @@ async fn transcriptions(State(daemon): State<Arc<Daemon>>, mut form: Multipart) 
 /// optional system message and one user message, both plain strings.
 async fn chat_completions(State(daemon): State<Arc<Daemon>>, Json(request): Json<Value>) -> Response {
     let message = |role: &str| {
-        request["messages"].as_array().into_iter().flatten().rev().find_map(|message| {
-            (message["role"] == role).then(|| message["content"].as_str()).flatten()
-        })
+        request["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .rev()
+            .find_map(|message| (message["role"] == role).then(|| message["content"].as_str()).flatten())
     };
     let Some(user) = message("user") else {
         return failure(StatusCode::BAD_REQUEST, "`messages` needs a user message with string content");

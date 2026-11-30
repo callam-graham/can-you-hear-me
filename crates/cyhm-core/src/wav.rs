@@ -32,13 +32,26 @@ fn parse(bytes: &[u8]) -> Option<Wav<'_>> {
         let body = offset + 8;
         match id {
             b"fmt " if body + 16 <= bytes.len() => {
-                fmt = Some((u16_at(body)?, u16_at(body + 2)?, u32_at(body + 4)?, u32_at(body + 8)?, u16_at(body + 14)?));
+                fmt = Some((
+                    u16_at(body)?,
+                    u16_at(body + 2)?,
+                    u32_at(body + 4)?,
+                    u32_at(body + 8)?,
+                    u16_at(body + 14)?,
+                ));
             }
             b"data" => {
                 let (format, channels, sample_rate, byte_rate, bits) = fmt?;
                 let available = bytes.len() - body;
                 let length = if size == 0 || size > available { available } else { size };
-                return Some(Wav { format, channels, sample_rate, byte_rate, bits, data: &bytes[body..body + length] });
+                return Some(Wav {
+                    format,
+                    channels,
+                    sample_rate,
+                    byte_rate,
+                    bits,
+                    data: &bytes[body..body + length],
+                });
             }
             _ => {}
         }
@@ -73,13 +86,8 @@ pub fn level(bytes: &[u8]) -> Option<Level> {
     }
     // Channels are interleaved; mixing them into one window is fine for a loudness gate.
     let window = ((wav.sample_rate as f32 * WINDOW_SECONDS) as usize * wav.channels as usize).max(1);
-    let samples: Vec<f32> = wav
-        .data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| i16::from_le_bytes(*pair) as f32 / 32768.0)
-        .collect();
+    let samples: Vec<f32> =
+        wav.data.as_chunks::<2>().0.iter().map(|pair| i16::from_le_bytes(*pair) as f32 / 32768.0).collect();
     let peak = samples.iter().fold(0f32, |peak, sample| peak.max(sample.abs()));
     let loudest = samples
         .chunks(window)

@@ -65,11 +65,10 @@ struct Outcome {
 async fn main() -> Result<()> {
     let args = Args::parse();
     let config = Config::load(&args.config)?;
-    let cases_text = std::fs::read_to_string(&args.cases)
-        .with_context(|| format!("reading {}", args.cases.display()))?;
-    let mut cases = toml::from_str::<Cases>(&cases_text)
-        .with_context(|| format!("in {}", args.cases.display()))?
-        .case;
+    let cases_text =
+        std::fs::read_to_string(&args.cases).with_context(|| format!("reading {}", args.cases.display()))?;
+    let mut cases =
+        toml::from_str::<Cases>(&cases_text).with_context(|| format!("in {}", args.cases.display()))?.case;
     if let Some(filter) = &args.case {
         cases.retain(|case| case.name.contains(filter.as_str()));
     }
@@ -109,7 +108,10 @@ async fn main() -> Result<()> {
     }
 
     println!();
-    println!("{:<16} {:>6} {:>8} {:>8} {:>8} {:>9}", "profile", "pass", "similar", "p50 ms", "max ms", "VRAM");
+    println!(
+        "{:<16} {:>6} {:>8} {:>8} {:>8} {:>9}",
+        "profile", "pass", "similar", "p50 ms", "max ms", "VRAM"
+    );
     for (profile, outcomes, vram) in &summary {
         let passed = outcomes.iter().filter(|outcome| outcome.problems.is_empty()).count();
         let similarity =
@@ -164,10 +166,7 @@ async fn run_case(pipeline: &Pipeline, profile: &str, index: usize, case: &Case)
     }
     let (want, got) = (shape(&case.expected), shape(text));
     if want != got {
-        problems.push(format!(
-            "{} lines in {} paragraphs, want {} in {}",
-            got.0, got.1, want.0, want.1
-        ));
+        problems.push(format!("{} lines in {} paragraphs, want {} in {}", got.0, got.1, want.0, want.1));
     }
     Outcome {
         case: index,

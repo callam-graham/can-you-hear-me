@@ -47,13 +47,15 @@ impl Pipeline {
 
     /// Runs one named speech-to-text backend, with no fallback.
     pub async fn transcribe_with(&self, backend: &str, audio: &Audio, hints: &[String]) -> Result<String> {
-        let config = self.config.stt.get(backend).ok_or_else(|| anyhow!("unknown stt backend `{backend}`"))?;
+        let config =
+            self.config.stt.get(backend).ok_or_else(|| anyhow!("unknown stt backend `{backend}`"))?;
         stt::transcribe(&self.http, config, audio, hints).await
     }
 
     /// Runs one named LLM backend on a system and user message, with no fallback.
     pub async fn complete_with(&self, backend: &str, system: &str, user: &str) -> Result<String> {
-        let config = self.config.llm.get(backend).ok_or_else(|| anyhow!("unknown llm backend `{backend}`"))?;
+        let config =
+            self.config.llm.get(backend).ok_or_else(|| anyhow!("unknown llm backend `{backend}`"))?;
         llm::complete(&self.http, config, system, user).await
     }
 
@@ -121,12 +123,7 @@ impl Pipeline {
         Ok(output.join("\n"))
     }
 
-    async fn run(
-        &self,
-        first: &str,
-        audio: Option<&Audio>,
-        mut raw: Option<String>,
-    ) -> Result<Dictation> {
+    async fn run(&self, first: &str, audio: Option<&Audio>, mut raw: Option<String>) -> Result<Dictation> {
         let config = &self.config;
         let chain = config.profile_chain(first)?;
         let system = prompt::system_prompt(&config.polish);

@@ -41,8 +41,8 @@ pub async fn complete(
             if !status.is_success() {
                 bail!("{url} returned {status}: {}", text.trim());
             }
-            let reply: Value = serde_json::from_str(&text)
-                .with_context(|| format!("unexpected chat response: {text}"))?;
+            let reply: Value =
+                serde_json::from_str(&text).with_context(|| format!("unexpected chat response: {text}"))?;
             reply["choices"][0]["message"]["content"]
                 .as_str()
                 .map(str::to_owned)

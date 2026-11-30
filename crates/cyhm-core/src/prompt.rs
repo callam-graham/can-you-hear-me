@@ -48,10 +48,7 @@ pub fn accept_reply(raw: &str, reply: &str) -> Option<String> {
     if let Some(end) = text.rfind("</think>") {
         text = text[end + "</think>".len()..].trim();
     }
-    if let Some(inner) = text
-        .strip_prefix("<transcript>")
-        .and_then(|t| t.strip_suffix("</transcript>"))
-    {
+    if let Some(inner) = text.strip_prefix("<transcript>").and_then(|t| t.strip_suffix("</transcript>")) {
         text = inner.trim();
     }
     let limit = raw.chars().count() * 3 / 2 + 60;
@@ -70,8 +67,7 @@ fn mostly_own_words(raw: &str, reply: &str) -> bool {
     const MIN_WORDS: usize = 4;
     const MIN_SHARE: f32 = 0.6;
     let spoken: HashSet<String> = words(raw).collect();
-    let reply: Vec<String> =
-        words(reply).filter(|word| !word.chars().any(|c| c.is_ascii_digit())).collect();
+    let reply: Vec<String> = words(reply).filter(|word| !word.chars().any(|c| c.is_ascii_digit())).collect();
     if reply.len() < MIN_WORDS {
         return true;
     }

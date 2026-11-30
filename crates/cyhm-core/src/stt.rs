@@ -76,8 +76,7 @@ pub async fn transcribe(
                 form = form.text("prompt", vocabulary.join(", "));
             }
             let url = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
-            let mut request =
-                http.post(&url).multipart(form).timeout(Duration::from_secs(*timeout_secs));
+            let mut request = http.post(&url).multipart(form).timeout(Duration::from_secs(*timeout_secs));
             if let Some(key) = resolve_secret(api_key_env.as_deref(), api_key_file.as_deref())? {
                 request = request.bearer_auth(key);
             }

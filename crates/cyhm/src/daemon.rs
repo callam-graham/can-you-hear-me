@@ -60,11 +60,8 @@ pub fn socket_path() -> PathBuf {
 
 impl Daemon {
     pub fn new(pipeline: Pipeline) -> Arc<Self> {
-        let status = Status {
-            state: State::Idle,
-            profile: pipeline.config().profile.clone(),
-            last_error: None,
-        };
+        let status =
+            Status { state: State::Idle, profile: pipeline.config().profile.clone(), last_error: None };
         Arc::new(Self {
             backends: Backends::new(pipeline.config().clone()),
             pipeline,
