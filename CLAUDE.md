@@ -170,5 +170,7 @@ Known problem: a silent or near-silent recording makes Whisper hallucinate text
 (it is trained on subtitles), which then gets typed. Needs voice-activity
 detection or a silence check before transcription.
 
+The next steps are in `PLAN.md`; update it as milestones land.
+
 Not built: an Android client, an embedded STT engine (so no separate
 whisper-server is needed), and a Quickshell status widget.
