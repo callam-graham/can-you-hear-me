@@ -24,11 +24,10 @@ use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-/// How long a server may take to load its model and start listening.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
-
 pub struct Backends {
     config: Config,
+    /// How long a server may take to load its model and start listening.
+    start_timeout: Duration,
     http: reqwest::Client,
     /// Servers this process started, by stt backend name.
     servers: Mutex<HashMap<String, Child>>,
@@ -46,6 +45,7 @@ impl Backends {
     pub fn new(config: Config) -> Arc<Self> {
         Arc::new(Self {
             config,
+            start_timeout: Duration::from_secs(30),
             http: reqwest::Client::new(),
             servers: Mutex::new(HashMap::new()),
             usage: SyncMutex::default(),
@@ -98,9 +98,9 @@ impl Backends {
             if let Some(status) = child.try_wait()? {
                 bail!("`{}` exited ({status}); run it by hand to see why", command[0]);
             }
-            if started.elapsed() > START_TIMEOUT {
+            if started.elapsed() > self.start_timeout {
                 child.kill().await.ok();
-                bail!("`{}` was not listening on {address} after {START_TIMEOUT:?}", command[0]);
+                bail!("`{}` was not listening on {address} after {:?}", command[0], self.start_timeout);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -242,9 +242,185 @@ fn spawn(command: &[String]) -> Result<Child> {
 mod tests {
     use super::*;
 
+    use axum::extract::State;
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use serde_json::Value;
+
     #[test]
     fn socket_addresses_from_base_urls() {
         assert_eq!(socket_address("http://127.0.0.1:8178/v1").unwrap(), "127.0.0.1:8178");
         assert_eq!(socket_address("https://example.com/v1").unwrap(), "example.com:443");
+    }
+
+    /// One on-demand stt backend `whisper` at `stt_url` running `command`, and
+    /// one on-demand Ollama model `m` at `ollama_url`.
+    fn backends(stt_url: &str, command: &[&str], ollama_url: &str) -> Arc<Backends> {
+        let command: Vec<String> = command.iter().map(|arg| format!("\"{arg}\"")).collect();
+        let config = Config::parse(&format!(
+            r#"
+            profile = "p"
+            [profiles.p]
+            stt = "whisper"
+            llm = "ollama"
+            [stt.whisper]
+            kind = "openai"
+            base_url = "{stt_url}"
+            command = [{}]
+            [llm.ollama]
+            kind = "openai"
+            base_url = "{ollama_url}/v1"
+            model = "m"
+            on_demand = true
+            [on_demand]
+            idle_seconds = 120
+            "#,
+            command.join(", ")
+        ))
+        .unwrap();
+        let mut backends = Backends::new(config);
+        Arc::get_mut(&mut backends).unwrap().start_timeout = Duration::from_millis(500);
+        backends
+    }
+
+    /// A local port nothing is listening on.
+    async fn free_port() -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    async fn server_count(backends: &Backends) -> usize {
+        backends.servers.lock().await.len()
+    }
+
+    #[tokio::test]
+    async fn a_server_already_listening_is_used_as_it_is() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        // `false` would fail if it were run.
+        let backends = backends(&url, &["false"], "http://127.0.0.1:9");
+        backends.prepare_stt("whisper").await.unwrap();
+        assert_eq!(server_count(&backends).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_listens_times_out() {
+        let url = format!("http://127.0.0.1:{}/v1", free_port().await);
+        let backends = backends(&url, &["sleep", "60"], "http://127.0.0.1:9");
+        let error = backends.prepare_stt("whisper").await.unwrap_err();
+        assert!(error.to_string().contains("was not listening"), "{error:#}");
+        assert_eq!(server_count(&backends).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_exits_reports_its_status() {
+        let url = format!("http://127.0.0.1:{}/v1", free_port().await);
+        let backends = backends(&url, &["false"], "http://127.0.0.1:9");
+        let error = backends.prepare_stt("whisper").await.unwrap_err();
+        assert!(error.to_string().contains("exited (exit status: 1)"), "{error:#}");
+    }
+
+    /// Backends with no Ollama model and one adopted server process, so that
+    /// a release is visible as the server going away, without network I/O
+    /// (which would let paused time jump ahead).
+    async fn holding_one_server() -> Arc<Backends> {
+        let config = Config::parse(
+            r#"
+            profile = "p"
+            [profiles.p]
+            stt = "s"
+            [stt.s]
+            kind = "openai"
+            base_url = "http://127.0.0.1:9/v1"
+            [on_demand]
+            idle_seconds = 120
+            "#,
+        )
+        .unwrap();
+        let backends = Backends::new(config);
+        let child = spawn(&["sleep".into(), "600".into()]).unwrap();
+        backends.servers.lock().await.insert("s".into(), child);
+        backends
+    }
+
+    async fn sleep(seconds: u64) {
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn released_after_the_idle_time() {
+        let backends = holding_one_server().await;
+        backends.hold();
+        sleep(1000).await;
+        assert_eq!(server_count(&backends).await, 1, "held");
+        backends.release_later();
+        sleep(119).await;
+        assert_eq!(server_count(&backends).await, 1, "not idle long enough");
+        sleep(2).await;
+        assert_eq!(server_count(&backends).await, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn not_released_while_anyone_holds() {
+        let backends = holding_one_server().await;
+        backends.hold();
+        backends.hold();
+        backends.release_later();
+        sleep(500).await;
+        assert_eq!(server_count(&backends).await, 1);
+        backends.release_later();
+        sleep(121).await;
+        assert_eq!(server_count(&backends).await, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_hold_restarts_the_timer() {
+        let backends = holding_one_server().await;
+        backends.hold();
+        backends.release_later();
+        sleep(100).await;
+        backends.hold();
+        backends.release_later();
+        sleep(100).await;
+        assert_eq!(server_count(&backends).await, 1, "200 s since the first release");
+        sleep(21).await;
+        assert_eq!(server_count(&backends).await, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn release_now_overrides_holders() {
+        let backends = holding_one_server().await;
+        backends.hold();
+        backends.release_now().await;
+        assert_eq!(server_count(&backends).await, 0);
+        // The hold was dropped, so a later dictation starts counting from zero.
+        backends.hold();
+        backends.release_later();
+        assert_eq!(backends.usage.lock().unwrap().users, 0);
+    }
+
+    #[tokio::test]
+    async fn ollama_models_are_loaded_and_unloaded() {
+        async fn generate(State(seen): State<Arc<SyncMutex<Vec<Value>>>>, Json(body): Json<Value>) {
+            seen.lock().unwrap().push(body);
+        }
+        let seen = Arc::new(SyncMutex::new(Vec::new()));
+        let app = Router::new().route("/api/generate", post(generate)).with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let backends = backends("http://127.0.0.1:9/v1", &[], &url);
+        backends.preload("ollama");
+        for _ in 0..100 {
+            if !seen.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        backends.release_now().await;
+        let seen = seen.lock().unwrap().clone();
+        // Loading outlives the idle time by a minute, in case the daemon dies.
+        assert_eq!(seen, [json!({ "model": "m", "keep_alive": "180s" }), json!({ "model": "m", "keep_alive": 0 })]);
     }
 }
