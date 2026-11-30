@@ -159,14 +159,14 @@ transcription comes later, if at all.
   converts with ffmpeg, which the package depends on).
 - Note that `cyhm off` makes the phone get a 503, by design.
 
-## 6. Quickshell widget ✅ (not yet in the bar)
+## 6. Quickshell widget ✅
 
 **Landed 2026-11-30** as `contrib/quickshell/Dictation.qml`. Checked in a test
 panel against a live daemon: offline, idle, recording with a timer, off, an
 error, and reconnecting after the daemon restarts. Scrolling to switch profile
 was not tested, since nothing here can send scroll events to a layer-shell
-surface. The daemon's status now includes `profiles` for it. Still to do: add it
-to the bar in `~/.config/quickshell/shell.qml`.
+surface. The daemon's status now includes `profiles` for it. It is linked into
+`~/.config/quickshell/` and sits first in the bar's right-hand row.
 
 A bar button in the user's existing Quickshell config (alongside
 `BarButton.qml`), kept in the repo under `contrib/quickshell/`.
