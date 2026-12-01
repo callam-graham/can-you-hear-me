@@ -184,6 +184,12 @@ drops a 16-bit WAV whose loudest 50 ms window is below `[record] silence_dbfs`
 `whisper-server` runs with `--vad` and the Silero model, which also trims
 silence inside speech. Compressed audio (from a phone) skips the first check.
 
+Homelab server: the `dictate` LXC (Tailscale SSH `root@dictate`, 6 CPU cores,
+6 GB RAM, no GPU) is meant to run `cyhm serve` for the phone. On its CPU,
+`base.en` transcribes an 11 s clip in about 1 s; Turbo takes 24 s. `qwen2.5:1.5b`
+in `llama-server` matches the GPU score, but only with Ollama's GGUF file
+(Qwen's official Q4_K_M scores 20/31). Details are in `PLAN.md` milestone 5.
+
 The next steps are in `PLAN.md`; update it as milestones land.
 
 Not built: an Android client, and an embedded STT engine (so no separate

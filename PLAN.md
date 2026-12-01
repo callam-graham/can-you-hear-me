@@ -138,27 +138,44 @@ The other half of replacing Wispr Flow. Plan the first version to use the
 desktop (or a homelab box running `cyhm serve`) over Tailscale. On-device
 transcription comes later, if at all.
 
-**Decisions to make first:**
-- **Input method.** A keyboard (Android IME) is the only way to insert text
-  into any app reliably, and is what Wispr Flow does. A floating button with
-  an accessibility service is the alternative, but it is fragile and Google
-  Play restricts it. Proposed: a minimal IME with one large mic key and a
-  "switch keyboard" key, used alongside the normal keyboard.
+**Decided 2026-12-01:**
+- **Input method: a floating button, in the style of Wispr Flow.** A small
+  bubble drawn over other apps (`SYSTEM_ALERT_WINDOW`) starts and stops
+  recording. An `AccessibilityService` puts the text into the focused field.
+  The app is sideloaded, so Google Play's limits on accessibility services
+  don't apply. Inserting text:
+  - Prefer pasting at the cursor: put the text on the clipboard, call
+    `ACTION_PASTE` on the focused node, then restore the old clipboard. This
+    keeps the field's existing text and the cursor position.
+  - `ACTION_SET_TEXT` replaces the whole field, so use it only as a fallback,
+    building the new value from the node's text and selection.
+  - If neither works (some WebViews, games), leave the text on the clipboard
+    and say so with a toast.
+  - Show the bubble only while an editable field has focus. The accessibility
+    service sees focus events, so the bubble stays out of the way otherwise.
 - **Language.** Kotlin, with plain Android APIs. The Rust core is only worth
   bringing in (through uniffi) for on-device transcription.
-- **When the desktop is `off` or unreachable:** show the error on the key and
-  keep the recording so it can be retried. Optionally fall back to a homelab
-  `cyhm serve` profile.
+- **When the server is `off` or unreachable:** show the error on the bubble and
+  keep the recording so it can be retried. The servers are the desktop and the
+  homelab `dictate` container (`cyhm serve`, CPU only); try them in order.
+
+**Risk to check first:** whether Android 14+ lets the microphone be used from
+a foreground service that a tap on an overlay starts. Mic access is a
+"while in use" permission, and the overlay alone may not count as the app being
+in use. Prototype this before anything else. If it fails, a tap on the bubble
+can briefly open a transparent activity to start recording.
 
 **Milestones.**
-1. App skeleton: settings screen for server URL, token (stored with Android
+1. App skeleton: settings screen for server URLs, token (stored with Android
    Keystore-backed encrypted preferences) and profile; a "test connection"
-   button that calls `/v1/health`.
-2. IME: hold or tap the mic key, record 16 kHz mono (AAC/m4a, which
-   `Audio::from_content_type` already maps), `POST /v1/dictate`, insert with
-   `InputConnection.commitText`.
-3. Polish: recording indicator, cancel, haptics, the last-error display, a
-   retry of the last clip.
+   button that calls `/v1/health`. Prototype the overlay plus microphone
+   foreground service on a real phone.
+2. Bubble: tap to record 16 kHz mono (AAC/m4a, which
+   `Audio::from_content_type` already maps), tap again to stop and
+   `POST /v1/dictate`, then insert through the accessibility service.
+3. Polish: drag to reposition and remember the position, a recording
+   indicator, long press to cancel, haptics, the last-error display, a retry
+   of the last clip.
 4. Later: on-device fallback with whisper.cpp for Android and a tiny model,
    inserting the raw transcript when the server is unreachable.
 
@@ -168,6 +185,41 @@ transcription comes later, if at all.
 - Check that m4a from the phone transcribes through `whisper-server` (it
   converts with ffmpeg, which the package depends on).
 - Note that `cyhm off` makes the phone get a 503, by design.
+
+**The `dictate` container (measured 2026-12-01).** A Proxmox LXC on the
+homelab: Debian 13, 6 cores of a Ryzen 7 5825U (AVX2, no GPU), 6 GB RAM,
+reached as `root@dictate` over Tailscale SSH. whisper.cpp v1.9.6 and llama.cpp
+b12907 are built from source in `/opt/src` with `GGML_NATIVE`. The models are in
+`/opt/models`. Nothing runs as a service yet. Timings below use 6 threads:
+
+| Speech-to-text | 11 s clip | 33 s clip | Peak RSS |
+|---|---|---|---|
+| `base.en` | 1.0 s | 1.7 s | 270 MB |
+| `small.en` | 3.6 s | 5.0 s | 660 MB |
+| `small.en-q5_1` | 4.6 s | 5.7 s | 380 MB |
+| `large-v3-turbo-q5_0` (the desktop's model) | 24 s | 25 s | 770 MB |
+
+- **Cleanup:** `qwen2.5:1.5b` in `llama-server` (`-t 6 -c 8192 --parallel 4
+  --jinja`) scores 24/31, the same as on the desktop GPU. The median is 660 ms
+  per case and the slowest is 3.6 s (a long ramble, many lines queued on the
+  CPU). Peak RSS is 2.0 GB.
+- **Use Ollama's GGUF, not Qwen's.** Qwen's official
+  `qwen2.5-1.5b-instruct-q4_k_m.gguf` scored only 20/31 on the same server.
+  Ollama's blob (`sha256-183715c4…`) is a different Q4_K_M file. Adding
+  Ollama-style `repeat_penalty = 1.1` made Qwen's file worse (14/31).
+- **Memory:** both servers together use about 2.3 GB, so RAM isn't the limit.
+  The CPU is: Turbo is unusable here.
+
+Remaining work there:
+- Choose between `base.en` and `small.en` on real clips of the user's
+  voice. The JFK sample is too clean to tell them apart.
+- Install `ffmpeg` (Debian) and run `whisper-server --convert`, so m4a from
+  the phone works.
+- Build `cyhm` for it. Debian's rustc 1.85 is too old for let-chains, so use
+  a static musl build from the desktop or rustup on the container.
+- Run `cyhm serve` as a systemd service, with `whisper-server` and
+  `llama-server` started on demand. That needs on-demand `command` support
+  for llm backends, which only stt has today.
 
 ## 6. Quickshell widget ✅
 
