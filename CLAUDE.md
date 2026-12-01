@@ -146,9 +146,17 @@ packages (or building from this repo) in install instructions and suggestions.
 
 Verified on this machine (2026-11-30): recording through `pw-record`,
 transcription on the GPU, cleanup through Ollama, the on-demand start and
-release cycle, `cyhm off`/`on`, and shutdown on SIGTERM. **Not yet verified:
-typing into a real window with `wtype`, and a real spoken dictation** (tests so
-far used silence or background sound). `crates/cyhm-core/tests/pipeline.rs` covers the
+release cycle, `cyhm off`/`on`, and shutdown on SIGTERM.
+
+Real voice test passed (2026-12-01), with the daemon running as the systemd user
+service, bound to Mod+D in niri, and typing through `wtype` into real windows.
+The mic is a HyperX Quadcast. `pw-record` takes the default source, which is the
+raw mic rather than `easyeffects_source`, so EasyEffects' noise gate does not
+clip the first word. Warm timings: 0.2–0.3 s from stop to text for a short
+sentence and about 0.75 s for 350 characters (stt 372 ms, llm 383 ms). The
+first dictation after idle adds about 0.6 s to start `whisper-server`. Stopping
+the service leaves no `whisper-server` and nothing in `ollama ps`.
+`crates/cyhm-core/tests/pipeline.rs` covers the
 fallback rules against mock servers, and `backends.rs` has tests for spawning
 and the hold/release timer. A Forgejo CI workflow exists but has not run yet.
 

@@ -56,7 +56,15 @@ types something. Seen in the on-demand live test.
 **Done when** a silent `cyhm start`/`stop` types nothing, logs "no speech",
 and a quiet but real sentence still gets through.
 
-## 2. Real voice test
+## 2. Real voice test ✅
+
+**Passed 2026-12-01.** Installed with `cargo install` and the systemd user
+service, bound to Mod+D. Dictation typed correctly through `wtype`, with no
+fallbacks or errors in the log. The warm time from stop to text was 0.2–0.75 s,
+well under the target, and the cold start adds about 0.6 s. Stopping the
+service freed both backends. Not checked: a silent press logging "no speech" on
+the live daemon (it is checked on files), logging out, and a spoken clip saved
+to `eval/audio/`.
 
 Manual, with checks to record in CLAUDE.md.
 
@@ -82,7 +90,9 @@ Manual, with checks to record in CLAUDE.md.
 noise gate cutting the first word; `wtype` typing into the wrong window if
 focus changes during processing.
 
-## 3. Merge `cleanup-eval`
+## 3. Merge `cleanup-eval` ✅
+
+**Merged into `main` 2026-12-01** (fast-forward).
 
 After milestones 1 and 2 pass: fast-forward `main` and push to the Forgejo
 remote (`origin`, on the tailnet).
