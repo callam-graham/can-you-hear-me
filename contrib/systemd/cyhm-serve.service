@@ -22,6 +22,10 @@ KillMode=mixed
 Restart=always
 RestartSec=5
 PrivateTmp=yes
+# For [history]; private, since it holds everything dictated.
+StateDirectory=cyhm
+StateDirectoryMode=0700
+UMask=0077
 ProtectSystem=strict
 ProtectHome=yes
 NoNewPrivileges=yes

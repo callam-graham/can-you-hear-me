@@ -61,6 +61,9 @@ impl History {
     pub fn open(config: &HistoryConfig) -> Result<Arc<Self>> {
         let dir = expand_home(&config.dir);
         std::fs::create_dir_all(dir.join("audio")).with_context(|| format!("creating {}", dir.display()))?;
+        // It holds everything ever dictated, so only its owner may read it.
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .with_context(|| format!("making {} private", dir.display()))?;
         let host = nix::unistd::gethostname()
             .ok()
             .and_then(|name| name.into_string().ok())
