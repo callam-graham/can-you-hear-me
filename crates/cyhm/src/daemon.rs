@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 use crate::backends::Backends;
+use crate::history::{Feedback, History};
 use crate::output;
 use crate::record::{Recording, recording_path};
 
@@ -36,6 +37,18 @@ pub struct Status {
     pub profiles: Vec<String>,
     /// Why the last dictation failed, cleared when the next one starts.
     pub last_error: Option<String>,
+    pub history: HistoryState,
+    /// Id of the last dictation saved to the history, for `cyhm feedback`.
+    pub last_dictation: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HistoryState {
+    /// No `[history]` in the config.
+    Off,
+    On,
+    Paused,
 }
 
 enum Session {
@@ -48,6 +61,7 @@ pub struct Daemon {
     pub pipeline: Pipeline,
     pub backends: Arc<Backends>,
     pub status: watch::Sender<Status>,
+    pub history: Option<Arc<History>>,
     session: Mutex<Session>,
     runtime_dir: PathBuf,
 }
@@ -61,20 +75,61 @@ pub fn socket_path() -> PathBuf {
 }
 
 impl Daemon {
-    pub fn new(pipeline: Pipeline) -> Arc<Self> {
+    pub fn new(pipeline: Pipeline) -> Result<Arc<Self>> {
+        let history = pipeline.config().history.as_ref().map(History::open).transpose()?;
         let status = Status {
             state: State::Idle,
             profile: pipeline.config().profile.clone(),
             profiles: pipeline.config().profiles.keys().cloned().collect(),
             last_error: None,
+            history: if history.is_some() { HistoryState::On } else { HistoryState::Off },
+            last_dictation: None,
         };
-        Arc::new(Self {
+        Ok(Arc::new(Self {
             backends: Backends::new(pipeline.config().clone()),
             pipeline,
             status: watch::Sender::new(status),
+            history,
             session: Mutex::new(Session::Idle),
             runtime_dir: runtime_dir(),
-        })
+        }))
+    }
+
+    /// Saves a dictation to the history, if one is configured and not paused,
+    /// and returns the id it was saved under.
+    pub fn remember(
+        &self,
+        source: &str,
+        client: Option<&str>,
+        dictation: &cyhm_core::Dictation,
+        audio: Option<Audio>,
+    ) -> Option<String> {
+        let id = self.history.as_ref()?.record(source, client, dictation, audio)?;
+        self.status.send_modify(|status| status.last_dictation = Some(id.clone()));
+        Some(id)
+    }
+
+    pub async fn feedback(&self, mut feedback: Feedback) -> Result<()> {
+        let Some(history) = &self.history else {
+            bail!("history is off; add a [history] section to the config");
+        };
+        if feedback.id.is_none() {
+            feedback.id = self.status.borrow().last_dictation.clone();
+        }
+        if feedback.id.is_none() {
+            bail!("no dictation has been saved since the daemon started; give an id");
+        }
+        history.feedback(&feedback).await
+    }
+
+    pub fn pause_history(&self, paused: bool) -> Result<()> {
+        let Some(history) = &self.history else {
+            bail!("history is off; add a [history] section to the config");
+        };
+        history.set_paused(paused);
+        let state = if paused { HistoryState::Paused } else { HistoryState::On };
+        self.status.send_modify(|status| status.history = state);
+        Ok(())
     }
 
     fn set_state(&self, state: State, error: Option<String>) {
@@ -225,6 +280,8 @@ impl Daemon {
         if dictation.text.is_empty() {
             return Ok(());
         }
+        // Saved before typing, so a dictation whose delivery fails can still get feedback.
+        self.remember("desktop", None, &dictation, Some(audio));
         output::deliver(&config.output, &dictation.text).await
     }
 
@@ -242,27 +299,33 @@ impl Daemon {
         let (reader, mut writer) = stream.into_split();
         let mut line = String::new();
         BufReader::new(reader).read_line(&mut line).await?;
+        // The only command with an argument that is not one word: a JSON `Feedback`.
+        let feedback = line.trim().strip_prefix("feedback ").map(serde_json::from_str::<Feedback>);
         let mut words = line.split_whitespace();
-        let result = match (words.next(), words.next()) {
-            (Some("toggle"), None) => self.toggle().await,
-            (Some("start"), None) => self.start().await,
-            (Some("stop"), None) => self.stop().await,
-            (Some("cancel"), None) => {
+        let result = match (feedback, words.next(), words.next()) {
+            (Some(Ok(feedback)), ..) => self.feedback(feedback).await,
+            (Some(Err(error)), ..) => Err(anyhow::anyhow!("bad feedback: {error}")),
+            (None, Some("toggle"), None) => self.toggle().await,
+            (None, Some("start"), None) => self.start().await,
+            (None, Some("stop"), None) => self.stop().await,
+            (None, Some("cancel"), None) => {
                 self.cancel().await;
                 Ok(())
             }
-            (Some("off"), None) => {
+            (None, Some("off"), None) => {
                 self.turn_off().await;
                 Ok(())
             }
-            (Some("on"), None) => {
+            (None, Some("on"), None) => {
                 self.turn_on();
                 Ok(())
             }
-            (Some("status"), None) => Ok(()),
-            (Some("profile"), None) => Ok(()),
-            (Some("profile"), Some(name)) => self.set_profile(name),
-            (Some("follow"), None) => {
+            (None, Some("status"), None) => Ok(()),
+            (None, Some("profile"), None) => Ok(()),
+            (None, Some("profile"), Some(name)) => self.set_profile(name),
+            (None, Some("history"), Some("pause")) => self.pause_history(true),
+            (None, Some("history"), Some("resume")) => self.pause_history(false),
+            (None, Some("follow"), None) => {
                 let mut updates = self.status.subscribe();
                 loop {
                     let status = updates.borrow_and_update().clone();

@@ -28,6 +28,9 @@ pub struct Config {
     pub server: Option<ServerConfig>,
     #[serde(default)]
     pub on_demand: OnDemandConfig,
+    /// Saves dictations and feedback on them, for evals and fine-tuning.
+    /// Off unless the section is present.
+    pub history: Option<HistoryConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -215,6 +218,25 @@ impl Default for OnDemandConfig {
     }
 }
 
+/// Where dictations are saved, and how long their audio is kept.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryConfig {
+    /// One JSONL file per month, and an `audio/` folder.
+    #[serde(default = "default_history_dir")]
+    pub dir: PathBuf,
+    /// Save each recording, which training a speech-to-text model needs.
+    #[serde(default = "default_true")]
+    pub keep_audio: bool,
+    /// Delete audio after this many days unless it has feedback. 0 keeps it all.
+    #[serde(default = "default_audio_days")]
+    pub audio_days: u64,
+    /// Compresses a saved WAV; `{in}` and `{out}` are replaced with paths,
+    /// and `{out}` ends in `.ogg`. Empty keeps the WAV.
+    #[serde(default = "default_encode_command")]
+    pub encode_command: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerConfig {
@@ -226,6 +248,20 @@ pub struct ServerConfig {
     pub token_file: Option<PathBuf>,
 }
 
+fn default_history_dir() -> PathBuf {
+    "~/.local/share/cyhm/history".into()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_audio_days() -> u64 {
+    30
+}
+fn default_encode_command() -> Vec<String> {
+    ["ffmpeg", "-loglevel", "error", "-i", "{in}", "-c:a", "libopus", "-b:a", "32k", "{out}"]
+        .map(String::from)
+        .into()
+}
 fn default_timeout() -> u64 {
     30
 }
@@ -321,6 +357,12 @@ impl Config {
                 bail!("llm `{name}` sets both `on_demand` (for Ollama) and `command`; use one");
             }
         }
+        if let Some(history) = &self.history
+            && !history.encode_command.is_empty()
+            && !["{in}", "{out}"].iter().all(|slot| history.encode_command.iter().any(|arg| arg == slot))
+        {
+            bail!("[history] encode_command needs both `{{in}}` and `{{out}}` arguments");
+        }
         Ok(())
     }
 
@@ -369,6 +411,19 @@ mod tests {
         assert!(Config::parse(&dangling).unwrap_err().to_string().contains("missing"));
         let typo = EXAMPLE.replace("min_seconds", "min_secs");
         assert!(Config::parse(&typo).is_err());
+    }
+
+    #[test]
+    fn history_is_off_unless_configured() {
+        let config = Config::parse(EXAMPLE).unwrap();
+        let history = config.history.expect("the example turns history on");
+        assert!(history.keep_audio);
+        assert_eq!(history.audio_days, 30);
+        let without = EXAMPLE.replace("[history]", "[history-removed]");
+        assert!(Config::parse(&without).is_err(), "unknown sections are still rejected");
+        let no_slot =
+            EXAMPLE.replace("[history]\n", "[history]\nencode_command = [\"cp\", \"{in}\", \"x\"]\n");
+        assert!(Config::parse(&no_slot).unwrap_err().to_string().contains("{out}"));
     }
 
     #[test]

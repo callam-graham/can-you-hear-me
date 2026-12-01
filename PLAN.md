@@ -250,6 +250,34 @@ A bar button in the user's existing Quickshell config (alongside
   scroll or a menu switches profile.
 - Restart the process if the daemon restarts; show a "not running" state.
 
+## 7. History and feedback, for evals and fine-tuning
+
+**Landed 2026-12-01: the store and the feedback API.** `[history]` saves every
+dictation (audio as Opus, raw transcript, cleaned text, timings, host,
+client) as append-only JSONL, and feedback (good/bad plus the corrected text)
+as separate events. Available as `cyhm feedback`, `POST /v1/feedback`, and
+`cyhm history pause|resume|export`. Checked end to end against a local
+`cyhm serve` and a daemon on a separate socket. Not checked live: a desktop
+dictation through the mic being saved (the code path is one call).
+
+Next:
+1. **Quickshell feedback card.** `cyhm status --follow` already reports
+   `last_dictation`. Show a small card by the bar with good, bad, and edit
+   buttons that disappears after about 8 s. Edit opens a text box holding the
+   result and sends `cyhm feedback --text`. To avoid fatigue, ask only
+   sometimes: long dictations, a fallback or warning, or a large raw-to-clean
+   change.
+2. **Android.** The same card on the bubble, plus implicit corrections: the
+   accessibility service watches the field for about 30 s after inserting and
+   sends any edit to the inserted span as `text`, with no rating.
+3. **Mining.** A `cyhm-eval` helper that turns exported records with a
+   corrected text into candidate `eval/cases.toml` entries, and suggests words
+   for `[polish] vocabulary` from repeated corrections.
+4. **Fine-tuning,** once there are a few hundred corrected pairs: LoRA on the
+   cleanup model (check ROCm support in the training stack first). For
+   Whisper, add a "read these sentences" mode, since a corrected final text is
+   not a verbatim transcript.
+
 ## Backlog
 
 - `cyhm check`: ping every configured backend and report what is missing.

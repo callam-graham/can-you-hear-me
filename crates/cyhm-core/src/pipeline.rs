@@ -28,6 +28,9 @@ pub struct Dictation {
     pub speech_dbfs: Option<f32>,
     /// True when the clip was too quiet to transcribe, so `text` is empty.
     pub silent: bool,
+    /// Set when the dictation was saved to the history, so feedback can name it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 pub struct Pipeline {
@@ -81,6 +84,7 @@ impl Pipeline {
                 llm_ms: 0,
                 speech_dbfs: level,
                 silent: true,
+                id: None,
             });
         }
         let mut dictation = self.run(profile, Some(audio), None).await?;
@@ -171,6 +175,7 @@ impl Pipeline {
                 llm_ms,
                 speech_dbfs: None,
                 silent: false,
+                id: None,
             };
             // Nothing was said, or this profile asks for the raw transcript.
             let Some(llm_name) = profile.llm.as_deref().filter(|_| !formatted.is_empty()) else {
@@ -202,6 +207,7 @@ impl Pipeline {
                 llm_ms: 0,
                 speech_dbfs: None,
                 silent: false,
+                id: None,
             }),
             None => Err(anyhow!("every speech-to-text backend failed: {}", warnings.join("; "))),
         }

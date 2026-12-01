@@ -1,10 +1,11 @@
 mod backends;
 mod daemon;
+mod history;
 mod output;
 mod record;
 mod server;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -65,6 +66,36 @@ enum Cmd {
         #[command(flatten)]
         run: RunArgs,
     },
+    /// Say whether the last dictation came out right, or what it should have been
+    Feedback {
+        /// `good` or `bad`
+        rating: Option<history::Rating>,
+        /// What the text should have been
+        #[arg(long)]
+        text: Option<String>,
+        /// Dictation to rate [default: the last one]
+        #[arg(long)]
+        id: Option<String>,
+    },
+    /// Pause or resume saving dictations, or export them for evals and training
+    History {
+        #[command(subcommand)]
+        action: HistoryAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum HistoryAction {
+    /// Stop saving dictations until `resume` or the daemon restarts
+    Pause,
+    /// Save dictations again
+    Resume,
+    /// Print every saved dictation, with its feedback, as JSON lines
+    Export {
+        /// Only dictations that have a rating or a corrected text
+        #[arg(long)]
+        with_feedback: bool,
+    },
 }
 
 #[derive(clap::Args)]
@@ -88,7 +119,7 @@ async fn main() -> Result<()> {
         Cmd::Serve => {
             let pipeline = pipeline()?;
             let server = pipeline.config().server.clone().context("`cyhm serve` needs a [server] section")?;
-            let daemon = Daemon::new(pipeline);
+            let daemon = Daemon::new(pipeline)?;
             let result = tokio::select! {
                 result = server::serve(daemon.clone(), &server) => result,
                 result = shutdown_signal() => result,
@@ -106,6 +137,24 @@ async fn main() -> Result<()> {
         Cmd::Status { follow: true } => send("follow").await,
         Cmd::Profile { name: None } => send("profile").await,
         Cmd::Profile { name: Some(name) } => send(&format!("profile {name}")).await,
+        Cmd::Feedback { rating, text, id } => {
+            if rating.is_none() && text.is_none() {
+                bail!("give a rating (`good` or `bad`), `--text`, or both");
+            }
+            let feedback = history::Feedback { id, rating, text };
+            send(&format!("feedback {}", serde_json::to_string(&feedback)?)).await
+        }
+        Cmd::History { action: HistoryAction::Pause } => send("history pause").await,
+        Cmd::History { action: HistoryAction::Resume } => send("history resume").await,
+        Cmd::History { action: HistoryAction::Export { with_feedback } } => {
+            let config = Config::load(&config_path)?;
+            let history = config.history.context("history is off; add a [history] section to the config")?;
+            let mut stdout = std::io::stdout().lock();
+            for record in history::export(&history.dir, with_feedback)? {
+                writeln!(stdout, "{record}")?;
+            }
+            Ok(())
+        }
         Cmd::File { path, run } => {
             let pipeline = pipeline()?;
             let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -144,7 +193,7 @@ async fn run_daemon(pipeline: Pipeline) -> Result<()> {
     let socket = daemon::socket_path();
     let listener = daemon::bind_socket(&socket).await?;
     eprintln!("cyhm: listening on {}", socket.display());
-    let daemon = Daemon::new(pipeline);
+    let daemon = Daemon::new(pipeline)?;
     let control = daemon.clone().serve_socket(listener);
     let services = async {
         match server {

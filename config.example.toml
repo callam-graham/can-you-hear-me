@@ -133,3 +133,16 @@ append = ""          # e.g. " " to keep dictating sentence after sentence
 # [server]
 # listen = "127.0.0.1:8177"
 # token_file = "~/.config/cyhm/server.token"   # or: token_env = "CYHM_SERVER_TOKEN"
+
+# --- History --------------------------------------------------------------
+# Saves every dictation (audio, raw transcript, cleaned text) and any feedback
+# you give with `cyhm feedback`, for building eval cases and fine-tuning on
+# your own voice. Everything you say is kept, so it is off unless this section
+# is present; `cyhm history pause` stops it for a while.
+[history]
+# dir = "~/.local/share/cyhm/history"
+# keep_audio = true
+# Audio without feedback is deleted after this many days (0 keeps it all).
+# audio_days = 30
+# A saved WAV is compressed with this; empty keeps the WAV.
+# encode_command = ["ffmpeg", "-loglevel", "error", "-i", "{in}", "-c:a", "libopus", "-b:a", "32k", "{out}"]

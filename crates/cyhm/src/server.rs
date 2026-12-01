@@ -2,7 +2,10 @@
 //!
 //! `POST /v1/dictate` takes an audio body and `POST /v1/polish` a text body;
 //! both return a `Dictation` as JSON. `?profile=NAME` overrides the daemon's
-//! active profile.
+//! active profile, and `?client=NAME` names the device in the history.
+//!
+//! When the history is on, the `Dictation` has an `id`, and
+//! `POST /v1/feedback` takes `{"id", "rating": "good"|"bad", "text"}` for it.
 //!
 //! The server is also a gateway to its own backends, in the shape other
 //! devices already speak: `POST /v1/audio/transcriptions` and
@@ -28,12 +31,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::daemon::{Daemon, State as DaemonState};
+use crate::history::Feedback;
 
 const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Params {
     profile: Option<String>,
+    /// The device that recorded the clip, saved with it in the history.
+    client: Option<String>,
 }
 
 pub async fn serve(daemon: Arc<Daemon>, config: &ServerConfig) -> Result<()> {
@@ -41,6 +47,7 @@ pub async fn serve(daemon: Arc<Daemon>, config: &ServerConfig) -> Result<()> {
     let app = Router::new()
         .route("/v1/dictate", post(dictate))
         .route("/v1/polish", post(polish))
+        .route("/v1/feedback", post(feedback))
         .route("/v1/audio/transcriptions", post(transcriptions))
         .route("/v1/chat/completions", post(chat_completions))
         .route("/v1/health", get(|| async { Json(json!({ "ok": true })) }))
@@ -81,6 +88,10 @@ async fn dictate(
     if let Some(refusal) = refuse_when_off(&daemon) {
         return refusal;
     }
+    let client = match client_name(&params) {
+        Ok(client) => client,
+        Err(message) => return failure(StatusCode::BAD_REQUEST, message),
+    };
     let profile = match choose_profile(&daemon, params) {
         Ok(profile) => profile,
         Err(message) => return failure(StatusCode::BAD_REQUEST, &message),
@@ -91,13 +102,20 @@ async fn dictate(
     daemon.backends.prepare(&profile).await;
     let result = daemon.pipeline.dictate(&profile, &audio).await;
     daemon.backends.release_later();
-    respond(result)
+    respond(result.map(|mut dictation| {
+        dictation.id = daemon.remember("api", client.as_deref(), &dictation, Some(audio));
+        dictation
+    }))
 }
 
 async fn polish(State(daemon): State<Arc<Daemon>>, Query(params): Query<Params>, body: String) -> Response {
     if let Some(refusal) = refuse_when_off(&daemon) {
         return refusal;
     }
+    let client = match client_name(&params) {
+        Ok(client) => client,
+        Err(message) => return failure(StatusCode::BAD_REQUEST, message),
+    };
     let profile = match choose_profile(&daemon, params) {
         Ok(profile) => profile,
         Err(message) => return failure(StatusCode::BAD_REQUEST, &message),
@@ -106,7 +124,40 @@ async fn polish(State(daemon): State<Arc<Daemon>>, Query(params): Query<Params>,
     daemon.backends.prepare_cleanup(&profile).await;
     let result = daemon.pipeline.polish(&profile, &body).await;
     daemon.backends.release_later();
-    respond(result)
+    respond(result.map(|mut dictation| {
+        dictation.id = daemon.remember("api", client.as_deref(), &dictation, None);
+        dictation
+    }))
+}
+
+/// Feedback on a dictation this server saved. Unlike the daemon's socket
+/// command, the id is required: a server has many clients, so "the last
+/// dictation" could be someone else's.
+async fn feedback(State(daemon): State<Arc<Daemon>>, Json(feedback): Json<Feedback>) -> Response {
+    if daemon.history.is_none() {
+        return failure(StatusCode::NOT_FOUND, "history is off on this server");
+    }
+    if feedback.id.is_none() {
+        return failure(StatusCode::BAD_REQUEST, "feedback needs the dictation's `id`");
+    }
+    match daemon.feedback(feedback).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(error) => failure(StatusCode::BAD_REQUEST, &format!("{error:#}")),
+    }
+}
+
+/// `?client=`, limited to a short plain name since it is stored as given.
+fn client_name(params: &Params) -> Result<Option<String>, &'static str> {
+    match &params.client {
+        Some(name)
+            if name.is_empty()
+                || name.len() > 64
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) =>
+        {
+            Err("`client` must be 1-64 letters, digits, `-`, `_` or `.`")
+        }
+        client => Ok(client.clone()),
+    }
 }
 
 /// OpenAI-style transcription: a multipart form with `file`, and optionally

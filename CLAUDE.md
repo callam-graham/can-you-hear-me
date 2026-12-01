@@ -64,10 +64,19 @@ Cargo workspace, Rust edition 2024 (let-chains are in use).
     are loaded and unloaded through Ollama's `/api/generate`. Callers pair each
     `hold()` with one `release_later()`; the idle timer runs only when no one
     holds. `cyhm off` calls `release_now()` and the daemon enters `State::Off`.
+  - `history.rs`: optional `[history]` store for evals and fine-tuning.
+    Append-only `YYYY-MM.jsonl` of `dictation` and `feedback` events plus
+    `audio/<id>.ogg`; feedback is a separate event naming an id, so nothing
+    is rewritten and machines' folders merge by concatenation. `record`
+    returns the id at once and writes in the background. Audio without
+    feedback is pruned after `audio_days`. `cyhm feedback` (socket
+    `feedback <json>`, defaulting to `last_dictation`) and `POST
+    /v1/feedback` (id required) add feedback; `cyhm history export` joins them.
   - `output.rs`: delivers text by piping it to external commands (wtype,
     wl-copy) and shows errors with notify-send.
   - `server.rs`: optional axum HTTP API with bearer-token auth.
-    `/v1/dictate` and `/v1/polish` run the full pipeline.
+    `/v1/dictate` and `/v1/polish` run the full pipeline and save to the
+    history; `/v1/feedback` rates a saved dictation.
     `/v1/audio/transcriptions` and `/v1/chat/completions` expose this machine's
     individual backends in OpenAI shape, so another cyhm instance can use it as
     a `kind = "openai"` backend. `cyhm serve` runs only this API (headless).

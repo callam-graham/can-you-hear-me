@@ -89,10 +89,35 @@ when it has a `command` (speech-to-text) or `on_demand = true` (Ollama).
 | `cyhm profile [NAME]` | Show or switch the active profile |
 | `cyhm file clip.wav` | Run the pipeline on an audio file, no daemon needed |
 | `cyhm polish "some text"` | Clean up text only, no daemon needed |
+| `cyhm feedback good\|bad [--text T]` | Rate the last dictation, or say what it should have been |
+| `cyhm history pause` / `resume` | Stop saving dictations for a while / save again |
+| `cyhm history export [--with-feedback]` | Saved dictations with their feedback, as JSON lines |
 
 `cyhm status --follow` is meant for a status bar: each line looks like
 `{"state":"recording","profile":"local","last_error":null}` with `state` one of
 `idle`, `recording`, `processing`, `off`. A bar button can run `cyhm toggle`.
+It also has `history` (`off`, `on`, `paused`) and `last_dictation`, the id that
+`cyhm feedback` rates by default.
+
+## History and feedback
+
+With a `[history]` section in the config, every dictation is saved: the audio
+(compressed to Opus with ffmpeg), the raw transcript, the cleaned text, and
+timings. `cyhm feedback` marks a dictation good or bad, or records what it
+should have said:
+
+```sh
+cyhm feedback bad --text "Meet at four."
+cyhm history export --with-feedback > dictations.jsonl
+```
+
+The goal is to turn real mistakes into eval cases, and later to fine-tune the
+speech-to-text and cleanup models on your own voice. The store is
+append-only JSONL, one file per month in `~/.local/share/cyhm/history/`, so
+the folders of several machines can be merged by copying them together.
+Audio with no feedback is deleted after `audio_days` (30). Everything you
+dictate is kept, so history is off unless configured, and
+`cyhm history pause` stops it while you dictate something private.
 
 ## Formatting commands
 
@@ -143,7 +168,10 @@ curl -X POST http://HOST:8177/v1/dictate \
 # {"text":"Let's meet at six.","raw":"um so lets meet at five no wait six",...}
 ```
 
-`POST /v1/polish` takes a plain-text body instead. Both accept `?profile=NAME`.
+`POST /v1/polish` takes a plain-text body instead. Both accept `?profile=NAME`
+and `?client=NAME` (the device, saved in the history). With history on, the
+reply has an `id`, and `POST /v1/feedback` with
+`{"id": "...", "rating": "good"|"bad", "text": "..."}` records feedback on it.
 Traffic is plain HTTP: bind it to a Tailscale or LAN address you trust.
 
 ## A homelab server as a backend
