@@ -210,16 +210,27 @@ b12907 are built from source in `/opt/src` with `GGML_NATIVE`. The models are in
 - **Memory:** both servers together use about 2.3 GB, so RAM isn't the limit.
   The CPU is: Turbo is unusable here.
 
-Remaining work there:
-- Choose between `base.en` and `small.en` on real clips of the user's
-  voice. The JFK sample is too clean to tell them apart.
-- Install `ffmpeg` (Debian) and run `whisper-server --convert`, so m4a from
-  the phone works.
-- Build `cyhm` for it. Debian's rustc 1.85 is too old for let-chains, so use
-  a static musl build from the desktop or rustup on the container.
-- Run `cyhm serve` as a systemd service, with `whisper-server` and
-  `llama-server` started on demand. That needs on-demand `command` support
-  for llm backends, which only stt has today.
+**Set up 2026-12-01.** `cyhm serve` runs as the `cyhm-serve` system unit
+(`contrib/systemd/cyhm-serve.service`) as user `cyhm`, from
+`/etc/cyhm/config.toml`, on `100.64.0.42:8177` (Tailscale only). The bearer
+token is in `/etc/cyhm/token`. It uses `base.en` and `llama-server`, both
+started on demand (`idle_seconds = 900`). `ffmpeg` is from Debian, and
+`whisper-server --convert` accepts m4a. `cyhm` is built in `/opt/src/cyhm`
+with Debian's `rustup`, and whisper.cpp and llama.cpp are linked statically.
+Results, measured from the desktop:
+- An 11 s clip takes 1.9 s warm (stt 1.0 s, llm 0.9 s) and 2.7 s cold.
+  llama-server takes 2.1 s to start, at the same time as whisper.
+- The m4a is transcribed at the same speed.
+- A wrong token gets 401.
+- Stopping the unit leaves neither server running.
+
+To update it: `git archive HEAD | ssh root@dictate 'tar x -C /opt/src/cyhm'`,
+then run `cargo build --release -p cyhm` there, copy the binary to
+`/usr/local/bin/`, and restart the unit.
+
+Still open: choosing between `base.en` and `small.en` on real clips of the
+user's voice. The cleanup model also rewrote the JFK quote ("ask what" became
+"but what"), which is worth an eval case.
 
 ## 6. Quickshell widget ✅
 

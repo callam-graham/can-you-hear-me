@@ -1,0 +1,30 @@
+# Runs `cyhm serve` as a system service on a headless box (the homelab
+# `dictate` container), for phones and other machines to use over the network.
+# Install, as root:
+#   useradd --system --no-create-home --shell /usr/sbin/nologin cyhm
+#   install -m755 cyhm whisper-server llama-server /usr/local/bin/
+#   config in /etc/cyhm/config.toml; token in /etc/cyhm/token (root:cyhm, 0640)
+#   cp cyhm-serve.service /etc/systemd/system/ && systemctl enable --now cyhm-serve
+# The servers in the config are started on demand and stopped once idle.
+
+[Unit]
+Description=cyhm dictation API (whisper-server and llama-server on demand)
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service
+
+[Service]
+User=cyhm
+Group=cyhm
+ExecStart=/usr/local/bin/cyhm --config /etc/cyhm/config.toml serve
+# The Tailscale address may not exist yet at boot; retry until it does.
+# SIGTERM makes cyhm stop the servers it started before exiting.
+KillMode=mixed
+Restart=always
+RestartSec=5
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
