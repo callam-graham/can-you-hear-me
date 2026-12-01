@@ -80,6 +80,12 @@ pub enum LlmConfig {
         /// when idle, instead of leaving that to Ollama's own timer.
         #[serde(default)]
         on_demand: bool,
+        /// Server to start when it is needed and stop when idle, such as
+        /// llama.cpp's `llama-server`. It must listen at `base_url`, and is
+        /// ready once `GET {base_url}/models` succeeds. Leave empty to run the
+        /// server yourself.
+        #[serde(default)]
+        command: Vec<String>,
     },
     /// The `claude` CLI in print mode, using whatever login it already has.
     ClaudeCli {
@@ -308,6 +314,13 @@ impl Config {
                 bail!("profile `{name}` uses undefined llm backend `{llm}`");
             }
         }
+        for (name, llm) in &self.llm {
+            if let LlmConfig::Openai { on_demand: true, command, .. } = llm
+                && !command.is_empty()
+            {
+                bail!("llm `{name}` sets both `on_demand` (for Ollama) and `command`; use one");
+            }
+        }
         Ok(())
     }
 
@@ -356,5 +369,16 @@ mod tests {
         assert!(Config::parse(&dangling).unwrap_err().to_string().contains("missing"));
         let typo = EXAMPLE.replace("min_seconds", "min_secs");
         assert!(Config::parse(&typo).is_err());
+    }
+
+    #[test]
+    fn an_llm_is_either_ollama_on_demand_or_a_command() {
+        let config = Config::parse(EXAMPLE).unwrap();
+        let Some(LlmConfig::Openai { command, .. }) = config.llm.get("llama") else {
+            panic!("the example has a llama-server backend");
+        };
+        assert_eq!(command[0], "llama-server");
+        let both = EXAMPLE.replace("[llm.llama]\n", "[llm.llama]\non_demand = true\n");
+        assert!(Config::parse(&both).unwrap_err().to_string().contains("use one"));
     }
 }

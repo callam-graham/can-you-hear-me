@@ -64,6 +64,17 @@ extra = { temperature = 0 }   # merged into the request body
 # Ollama only: load the model when recording starts and unload it once idle.
 on_demand = true
 
+# llama.cpp's server, for a machine without Ollama (a CPU-only homelab box).
+# Started and stopped on demand like the stt `command`. Ollama's GGUF for
+# qwen2.5:1.5b scores better on the eval than Qwen's own Q4_K_M file.
+[llm.llama]
+kind = "openai"
+base_url = "http://127.0.0.1:8180/v1"
+model = "qwen2.5-1.5b"   # llama-server serves one model and ignores the name
+extra = { temperature = 0 }
+command = ["llama-server", "-m", "~/.local/share/cyhm/models/qwen2.5-1.5b.gguf",
+           "--host", "127.0.0.1", "--port", "8180", "--jinja", "-c", "8192", "--parallel", "4"]
+
 # Runs `claude --print` with your existing Claude Code login.
 [llm.claude]
 kind = "claude-cli"

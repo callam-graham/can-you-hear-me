@@ -1,8 +1,9 @@
 //! Starts local backends when dictation needs them and releases them when it
-//! goes idle, so the GPU memory they use is free in between (for a game, say).
+//! goes idle, so the memory they use is free in between (for a game, say).
 //!
 //! Two kinds of backend are managed:
-//! - speech-to-text servers with a `command`, which are spawned and killed;
+//! - servers with a `command` (whisper-server, llama-server), which are
+//!   spawned and killed;
 //! - Ollama models marked `on_demand`, which are loaded and unloaded through
 //!   Ollama's API. Ollama itself holds no GPU memory without a model loaded.
 //!
@@ -17,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use cyhm_core::Config;
 use cyhm_core::config::{LlmConfig, SttConfig, expand_home};
+use futures_util::future::join_all;
 use nix::sys::signal::Signal;
 use serde_json::json;
 use tokio::net::TcpStream;
@@ -26,11 +28,12 @@ use tokio::task::JoinHandle;
 
 pub struct Backends {
     config: Config,
-    /// How long a server may take to load its model and start listening.
+    /// How long a server may take to load its model and become ready.
     start_timeout: Duration,
     http: reqwest::Client,
-    /// Servers this process started, by stt backend name.
-    servers: Mutex<HashMap<String, Child>>,
+    /// Servers this process started, keyed by a label such as "llm `llama`".
+    /// Each has its own lock, so whisper and the llm load at the same time.
+    servers: SyncMutex<HashMap<String, Arc<Mutex<Option<Child>>>>>,
     usage: SyncMutex<Usage>,
 }
 
@@ -41,69 +44,147 @@ struct Usage {
     idle_timer: Option<JoinHandle<()>>,
 }
 
+/// An on-demand server and how to tell that it is ready.
+struct Server<'a> {
+    label: String,
+    base_url: &'a str,
+    command: &'a [String],
+    /// whisper-server loads its model before it listens, so an open port is
+    /// enough. llama-server listens at once but answers 503 until its model
+    /// is loaded, so an llm server is ready when `GET {base_url}/models` is.
+    probe_models: bool,
+}
+
 impl Backends {
     pub fn new(config: Config) -> Arc<Self> {
         Arc::new(Self {
             config,
             start_timeout: Duration::from_secs(30),
             http: reqwest::Client::new(),
-            servers: Mutex::new(HashMap::new()),
+            servers: SyncMutex::default(),
             usage: SyncMutex::default(),
         })
     }
 
     /// Readies everything `profile` and its fallbacks use: starts on-demand
-    /// servers and waits until they accept connections, and starts loading
-    /// on-demand models without waiting for them.
+    /// servers and waits until they are ready, and starts loading on-demand
+    /// Ollama models without waiting for them.
     pub async fn prepare(&self, profile: &str) {
+        self.prepare_chain(profile, true).await;
+    }
+
+    /// Like `prepare`, but only for cleanup of text: no stt server is started.
+    pub async fn prepare_cleanup(&self, profile: &str) {
+        self.prepare_chain(profile, false).await;
+    }
+
+    async fn prepare_chain(&self, profile: &str, with_stt: bool) {
         let Ok(chain) = self.config.profile_chain(profile) else {
             return;
         };
+        let mut servers: Vec<Server> = Vec::new();
         for name in chain {
             let profile = &self.config.profiles[name];
+            if with_stt {
+                servers.extend(self.stt_server(&profile.stt));
+            }
             if let Some(llm) = &profile.llm {
                 self.preload(llm);
-            }
-            if let Err(error) = self.prepare_stt(&profile.stt).await {
-                eprintln!("cyhm: starting stt `{}`: {error:#}", profile.stt);
+                servers.extend(self.llm_server(llm));
             }
         }
+        // Profiles often share a backend; start each server once.
+        let mut seen = std::collections::HashSet::new();
+        servers.retain(|server| seen.insert(server.label.clone()));
+        join_all(servers.iter().map(|server| async move {
+            if let Err(error) = self.start(server).await {
+                eprintln!("cyhm: starting {}: {error:#}", server.label);
+            }
+        }))
+        .await;
     }
 
     /// Starts the server behind stt backend `name` if it is on demand and not
     /// already listening. A server someone else started is used as it is.
     pub async fn prepare_stt(&self, name: &str) -> Result<()> {
-        let Some(SttConfig::Openai { base_url, command, .. }) = self.config.stt.get(name) else {
-            return Ok(());
-        };
-        if command.is_empty() {
-            return Ok(());
+        match self.stt_server(name) {
+            Some(server) => self.start(&server).await,
+            None => Ok(()),
         }
-        let address = socket_address(base_url)?;
-        let mut servers = self.servers.lock().await;
+    }
+
+    /// Readies llm backend `name`: starts its server, or begins loading its
+    /// Ollama model.
+    pub async fn prepare_llm(&self, name: &str) -> Result<()> {
+        self.preload(name);
+        match self.llm_server(name) {
+            Some(server) => self.start(&server).await,
+            None => Ok(()),
+        }
+    }
+
+    fn stt_server(&self, name: &str) -> Option<Server<'_>> {
+        let SttConfig::Openai { base_url, command, .. } = self.config.stt.get(name)?;
+        (!command.is_empty()).then(|| Server {
+            label: format!("stt `{name}`"),
+            base_url,
+            command,
+            probe_models: false,
+        })
+    }
+
+    fn llm_server(&self, name: &str) -> Option<Server<'_>> {
+        let LlmConfig::Openai { base_url, command, .. } = self.config.llm.get(name)? else {
+            return None;
+        };
+        (!command.is_empty()).then(|| Server {
+            label: format!("llm `{name}`"),
+            base_url,
+            command,
+            probe_models: true,
+        })
+    }
+
+    async fn start(&self, server: &Server<'_>) -> Result<()> {
+        let address = socket_address(server.base_url)?;
+        let slot =
+            self.servers.lock().expect("not poisoned").entry(server.label.clone()).or_default().clone();
+        let mut slot = slot.lock().await;
         if TcpStream::connect(&address).await.is_ok() {
             return Ok(());
         }
-        if let Some(mut stale) = servers.remove(name) {
+        if let Some(mut stale) = slot.take() {
             stale.kill().await.ok();
         }
         let started = Instant::now();
-        let mut child = spawn(command)?;
+        let mut child = spawn(server.command)?;
         loop {
-            if TcpStream::connect(&address).await.is_ok() {
-                eprintln!("cyhm: started stt `{name}` in {} ms", started.elapsed().as_millis());
-                servers.insert(name.to_owned(), child);
+            if self.ready(server, &address).await {
+                eprintln!("cyhm: started {} in {} ms", server.label, started.elapsed().as_millis());
+                *slot = Some(child);
                 return Ok(());
             }
             if let Some(status) = child.try_wait()? {
-                bail!("`{}` exited ({status}); run it by hand to see why", command[0]);
+                bail!("`{}` exited ({status}); run it by hand to see why", server.command[0]);
             }
             if started.elapsed() > self.start_timeout {
                 child.kill().await.ok();
-                bail!("`{}` was not listening on {address} after {:?}", command[0], self.start_timeout);
+                bail!("`{}` was not ready on {address} after {:?}", server.command[0], self.start_timeout);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    async fn ready(&self, server: &Server<'_>, address: &str) -> bool {
+        if TcpStream::connect(address).await.is_err() {
+            return false;
+        }
+        if !server.probe_models {
+            return true;
+        }
+        let url = format!("{}/models", server.base_url.trim_end_matches('/'));
+        let response = self.http.get(url).timeout(Duration::from_secs(5)).send().await;
+        response.is_ok_and(|response| response.status().is_success())
     }
 
     /// Starts loading an on-demand Ollama model in the background, so it is
@@ -194,10 +275,12 @@ impl Backends {
 
     /// Stops only the servers this process started, leaving models alone.
     pub async fn stop_servers(&self) {
-        let mut servers = self.servers.lock().await;
-        for (name, mut child) in servers.drain() {
-            child.kill().await.ok();
-            eprintln!("cyhm: stopped stt `{name}`");
+        let slots: Vec<_> = self.servers.lock().expect("not poisoned").clone().into_iter().collect();
+        for (label, slot) in slots {
+            if let Some(mut child) = slot.lock().await.take() {
+                child.kill().await.ok();
+                eprintln!("cyhm: stopped {label}");
+            }
         }
     }
 
@@ -288,7 +371,12 @@ mod tests {
     }
 
     async fn server_count(backends: &Backends) -> usize {
-        backends.servers.lock().await.len()
+        let slots: Vec<_> = backends.servers.lock().unwrap().values().cloned().collect();
+        let mut count = 0;
+        for slot in slots {
+            count += usize::from(slot.lock().await.is_some());
+        }
+        count
     }
 
     #[tokio::test]
@@ -306,7 +394,7 @@ mod tests {
         let url = format!("http://127.0.0.1:{}/v1", free_port().await);
         let backends = backends(&url, &["sleep", "60"], "http://127.0.0.1:9");
         let error = backends.prepare_stt("whisper").await.unwrap_err();
-        assert!(error.to_string().contains("was not listening"), "{error:#}");
+        assert!(error.to_string().contains("was not ready"), "{error:#}");
         assert_eq!(server_count(&backends).await, 0);
     }
 
@@ -337,7 +425,8 @@ mod tests {
         .unwrap();
         let backends = Backends::new(config);
         let child = spawn(&["sleep".into(), "600".into()]).unwrap();
-        backends.servers.lock().await.insert("s".into(), child);
+        let slot = Arc::new(Mutex::new(Some(child)));
+        backends.servers.lock().unwrap().insert("stt `s`".into(), slot);
         backends
     }
 
@@ -423,5 +512,55 @@ mod tests {
             seen,
             [json!({ "model": "m", "keep_alive": "180s" }), json!({ "model": "m", "keep_alive": 0 })]
         );
+    }
+
+    /// llama-server listens before its model is loaded and answers 503 until
+    /// then; requests sent in that window would fail over to another profile.
+    #[tokio::test]
+    async fn an_llm_server_is_ready_once_it_lists_models() {
+        use axum::http::StatusCode;
+        use axum::routing::get;
+
+        let port = free_port().await;
+        let config = Config::parse(&format!(
+            r#"
+            profile = "p"
+            [profiles.p]
+            stt = "s"
+            llm = "llama"
+            [stt.s]
+            kind = "openai"
+            base_url = "http://127.0.0.1:9/v1"
+            [llm.llama]
+            kind = "openai"
+            base_url = "http://127.0.0.1:{port}/v1"
+            model = "m"
+            command = ["sleep", "60"]
+            "#
+        ))
+        .unwrap();
+        let mut backends = Backends::new(config);
+        Arc::get_mut(&mut backends).unwrap().start_timeout = Duration::from_secs(5);
+
+        // Stands in for the spawned server: listening after 100 ms, loaded after 400 ms.
+        let opened = Instant::now();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let models = get(move || async move {
+                if opened.elapsed() < Duration::from_millis(400) {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::OK
+                }
+            });
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+            axum::serve(listener, Router::new().route("/v1/models", models)).await.unwrap();
+        });
+
+        backends.prepare_llm("llama").await.unwrap();
+        assert!(opened.elapsed() >= Duration::from_millis(400), "returned while still loading");
+        assert_eq!(server_count(&backends).await, 1);
+        backends.stop_servers().await;
+        assert_eq!(server_count(&backends).await, 0);
     }
 }

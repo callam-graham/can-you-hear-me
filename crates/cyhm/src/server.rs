@@ -103,9 +103,7 @@ async fn polish(State(daemon): State<Arc<Daemon>>, Query(params): Query<Params>,
         Err(message) => return failure(StatusCode::BAD_REQUEST, &message),
     };
     daemon.backends.hold();
-    if let Some(llm) = &daemon.pipeline.config().profiles[&profile].llm {
-        daemon.backends.preload(llm);
-    }
+    daemon.backends.prepare_cleanup(&profile).await;
     let result = daemon.pipeline.polish(&profile, &body).await;
     daemon.backends.release_later();
     respond(result)
@@ -202,6 +200,9 @@ async fn chat_completions(State(daemon): State<Arc<Daemon>>, Json(request): Json
         return refusal;
     }
     daemon.backends.hold();
+    if let Err(error) = daemon.backends.prepare_llm(&backend).await {
+        eprintln!("cyhm: starting llm `{backend}`: {error:#}");
+    }
     let result = daemon.pipeline.complete_with(&backend, system, user).await;
     daemon.backends.release_later();
     match result {

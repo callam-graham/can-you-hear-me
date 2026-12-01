@@ -130,7 +130,11 @@ async fn main() -> Result<()> {
                 }
             };
             let profile = run.profile.as_deref().unwrap_or(&pipeline.config().profile);
-            print_result(&pipeline.polish(profile, &text).await?, run.json)
+            let backends = backends::Backends::new(pipeline.config().clone());
+            backends.prepare_cleanup(profile).await;
+            let result = pipeline.polish(profile, &text).await;
+            backends.stop_servers().await;
+            print_result(&result?, run.json)
         }
     }
 }
