@@ -96,8 +96,10 @@ when it has a `command` (speech-to-text) or `on_demand = true` (Ollama).
 `cyhm status --follow` is meant for a status bar: each line looks like
 `{"state":"recording","profile":"local","last_error":null}` with `state` one of
 `idle`, `recording`, `processing`, `off`. A bar button can run `cyhm toggle`.
-It also has `history` (`off`, `on`, `paused`) and `last_dictation`, the id that
-`cyhm feedback` rates by default.
+It also has `history` (`off`, `on`, `paused`) and `last_dictation`
+(`{id, text, raw, polished, warnings}`), which `cyhm feedback` rates by default
+and the Quickshell card shows. It is the last dictation from this desktop,
+not one that arrived through the HTTP API.
 
 ## History and feedback
 

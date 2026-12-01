@@ -202,4 +202,7 @@ in `llama-server` matches the GPU score, but only with Ollama's GGUF file
 The next steps are in `PLAN.md`; update it as milestones land.
 
 Not built: an Android client, and an embedded STT engine (so no separate
-whisper-server is needed). The Quickshell widget is in `contrib/quickshell/`.
+whisper-server is needed). The Quickshell widget, with its feedback card, is
+in `contrib/quickshell/`. The bar loads it through a symlink, which Quickshell
+does not watch, so after changing it run `touch ~/.config/quickshell/shell.qml`
+to reload the bar.

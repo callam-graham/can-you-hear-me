@@ -38,8 +38,18 @@ pub struct Status {
     /// Why the last dictation failed, cleared when the next one starts.
     pub last_error: Option<String>,
     pub history: HistoryState,
-    /// Id of the last dictation saved to the history, for `cyhm feedback`.
-    pub last_dictation: Option<String>,
+    /// The last dictation from this desktop saved to the history: what
+    /// `cyhm feedback` rates by default, and what a feedback card shows.
+    pub last_dictation: Option<LastDictation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LastDictation {
+    pub id: String,
+    pub text: String,
+    pub raw: String,
+    pub polished: bool,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -104,9 +114,7 @@ impl Daemon {
         dictation: &cyhm_core::Dictation,
         audio: Option<Audio>,
     ) -> Option<String> {
-        let id = self.history.as_ref()?.record(source, client, dictation, audio)?;
-        self.status.send_modify(|status| status.last_dictation = Some(id.clone()));
-        Some(id)
+        self.history.as_ref()?.record(source, client, dictation, audio)
     }
 
     pub async fn feedback(&self, mut feedback: Feedback) -> Result<()> {
@@ -114,7 +122,7 @@ impl Daemon {
             bail!("history is off; add a [history] section to the config");
         };
         if feedback.id.is_none() {
-            feedback.id = self.status.borrow().last_dictation.clone();
+            feedback.id = self.status.borrow().last_dictation.as_ref().map(|last| last.id.clone());
         }
         if feedback.id.is_none() {
             bail!("no dictation has been saved since the daemon started; give an id");
@@ -281,7 +289,18 @@ impl Daemon {
             return Ok(());
         }
         // Saved before typing, so a dictation whose delivery fails can still get feedback.
-        self.remember("desktop", None, &dictation, Some(audio));
+        // Only dictations from this desktop become "the last one": a phone's
+        // dictation through this daemon's API would otherwise pop up a card here.
+        if let Some(id) = self.remember("desktop", None, &dictation, Some(audio)) {
+            let last = LastDictation {
+                id,
+                text: dictation.text.clone(),
+                raw: dictation.raw.clone(),
+                polished: dictation.polished,
+                warnings: dictation.warnings.clone(),
+            };
+            self.status.send_modify(|status| status.last_dictation = Some(last));
+        }
         output::deliver(&config.output, &dictation.text).await
     }
 

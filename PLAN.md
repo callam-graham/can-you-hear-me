@@ -261,12 +261,12 @@ as separate events. Available as `cyhm feedback`, `POST /v1/feedback`, and
 dictation through the mic being saved (the code path is one call).
 
 Next:
-1. **Quickshell feedback card.** `cyhm status --follow` already reports
-   `last_dictation`. Show a small card by the bar with good, bad, and edit
-   buttons that disappears after about 8 s. Edit opens a text box holding the
-   result and sends `cyhm feedback --text`. To avoid fatigue, ask only
-   sometimes: long dictations, a fallback or warning, or a large raw-to-clean
-   change.
+1. **Quickshell feedback card ✅ (2026-12-01).** It is in `Dictation.qml`, as
+   described in `contrib/quickshell/README.md`. Checked in a separate
+   Quickshell instance with a fake `cyhm`: the card, the edit view, closing
+   by itself, and the exact `cyhm feedback` commands for an edited and an
+   unchanged text. Not checked: real clicks (nothing here can click in a
+   Wayland window), and whether `askRate = 0.25` feels right after a week.
 2. **Android.** The same card on the bubble, plus implicit corrections: the
    accessibility service watches the field for about 30 s after inserting and
    sends any edit to the inserted span as `text`, with no rating.
