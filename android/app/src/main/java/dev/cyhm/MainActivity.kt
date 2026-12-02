@@ -12,6 +12,7 @@ import android.text.InputType
 import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -90,9 +91,15 @@ class MainActivity : Activity() {
 
         heading("Bubble")
         bubbleButton = button("Show bubble") { toggleBubble() }
+        column.addView(CheckBox(this).apply {
+            text = "Only while typing (needs the accessibility service)"
+            isChecked = settings.bubbleOnlyWhenTyping
+            setOnCheckedChangeListener { _, checked -> settings.bubbleOnlyWhenTyping = checked }
+        })
         column.addView(TextView(this).apply {
-            text = "The bubble stays on top of other apps. Tap it to record, tap again to type the " +
-                "text into the focused field. Drag it to move it. Hide it from its notification."
+            text = "The bubble stays on top of other apps; with \"only while typing\", just while the " +
+                "keyboard is up for a text field. Tap it to record, tap again to type the text into the " +
+                "focused field. Drag it to move it. Hide it from its notification."
         })
 
         setContentView(ScrollView(this).apply {

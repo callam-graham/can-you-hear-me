@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only needs the focused field, to insert dictated text into it. -->
+<!-- Only needs the focused field, to insert dictated text into it, and
+     whether the keyboard is showing, so the bubble appears only while typing.
+     Reading the list of windows (to find the keyboard's) needs
+     flagRetrieveInteractiveWindows. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged"
+    android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged|typeWindowsChanged"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="true"
     android:notificationTimeout="100"

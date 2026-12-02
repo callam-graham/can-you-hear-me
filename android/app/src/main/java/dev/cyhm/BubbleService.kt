@@ -58,6 +58,7 @@ class BubbleService : Service() {
         super.onCreate()
         settings = Settings(this)
         windows = getSystemService(WindowManager::class.java)
+        InsertService.onTypingChanged = { if (::bubble.isInitialized) showOrHide() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -75,6 +76,7 @@ class BubbleService : Service() {
 
     override fun onDestroy() {
         running = false
+        InsertService.onTypingChanged = null
         main.removeCallbacks(stopAtLimit)
         if (recorder.recording) recorder.stop()
         if (::bubble.isInitialized) runCatching { windows.removeView(bubble) }
@@ -237,6 +239,28 @@ class BubbleService : Service() {
         }
         // Mostly see-through while idle, so it does not hide what is under it.
         bubble.alpha = if (state == State.IDLE) 0.75f else 1f
+        showOrHide()
+    }
+
+    /**
+     * With "only while typing" on, the bubble hides when no text field has the
+     * keyboard, but never mid-dictation: it is the only way to stop recording,
+     * and the text may land after the user has moved on. Without the
+     * accessibility service there is no way to tell, so it always shows.
+     */
+    private fun showOrHide() {
+        val busy = state == State.RECORDING || state == State.SENDING
+        val show = busy || !settings.bubbleOnlyWhenTyping || InsertService.instance == null || InsertService.typing
+        val visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        if (bubble.visibility == visibility) return
+        bubble.visibility = visibility
+        // A hidden overlay still owns its square of the screen; let touches through.
+        layout.flags = if (show) {
+            layout.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            layout.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        windows.updateViewLayout(bubble, layout)
     }
 
     private fun notification(): Notification {

@@ -4,8 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 
 /**
  * Puts dictated text into whatever field has focus in any app. This is the
@@ -13,16 +16,44 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class InsertService : AccessibilityService() {
 
+    private val main = Handler(Looper.getMainLooper())
+    private val check = Runnable { setTyping(typingNow()) }
+
     override fun onServiceConnected() {
         instance = this
+        main.post(check)
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        main.removeCallbacks(check)
+        setTyping(false)
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    /**
+     * Focus moves and windows (the keyboard among them) come and go. Events
+     * arrive in bursts while an app or the keyboard animates in, so they are
+     * coalesced into one look at the screen once it settles.
+     */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        main.removeCallbacks(check)
+        main.postDelayed(check, SETTLE_MS)
+    }
+
+    /**
+     * True when the keyboard is on screen for an editable field that is not a
+     * password. The keyboard is part of the test because many apps leave a
+     * field focused after the keyboard is put away, when the user is reading,
+     * not typing.
+     */
+    private fun typingNow(): Boolean {
+        val keyboard = runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
+            .getOrDefault(false)
+        if (!keyboard) return false
+        val field = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        return field.isEditable && !field.isPassword
+    }
 
     override fun onInterrupt() {}
 
@@ -71,10 +102,25 @@ class InsertService : AccessibilityService() {
     }
 
     companion object {
+        private const val SETTLE_MS = 150L
+
         /** Set while the user has the service switched on in Accessibility settings. */
         @Volatile
         var instance: InsertService? = null
             private set
+
+        /** Whether the user is typing into a field (see [typingNow]). Main thread only. */
+        var typing = false
+            private set
+
+        /** Told on the main thread when [typing] changes; the bubble shows and hides with it. */
+        var onTypingChanged: (() -> Unit)? = null
+
+        private fun setTyping(now: Boolean) {
+            if (typing == now) return
+            typing = now
+            onTypingChanged?.invoke()
+        }
     }
 }
 

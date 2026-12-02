@@ -42,6 +42,11 @@ class Settings(context: Context) {
         get() = prefs.getInt("bubble_y", 400)
         set(value) = prefs.edit().putInt("bubble_y", value).apply()
 
+    /** Show the bubble only while the keyboard is up for a text field. */
+    var bubbleOnlyWhenTyping: Boolean
+        get() = prefs.getBoolean("bubble_only_when_typing", true)
+        set(value) = prefs.edit().putBoolean("bubble_only_when_typing", value).apply()
+
     private fun key(): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }

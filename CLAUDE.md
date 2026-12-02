@@ -215,10 +215,11 @@ in `llama-server` matches the GPU score, but only with Ollama's GGUF file
 The next steps are in `PLAN.md`; update it as milestones land.
 
 Android client: `android/` (Kotlin, no libraries, built with the SDK in
-`~/Android/Sdk` and `./gradlew installDebug`). A floating bubble
-(`BubbleService`, a microphone foreground service started from the app's
-screen) records AAC and posts it to `/v1/dictate`; `InsertService`, an
-accessibility service, types the result with `ACTION_SET_TEXT` (paste is the
+`~/Projects/Android`: `ANDROID_HOME=~/Projects/Android ./gradlew installDebug`).
+A floating bubble (`BubbleService`, a microphone foreground service started
+from the app's screen), shown by default only while the keyboard is up for a
+text field, records AAC and posts it to `/v1/dictate`; `InsertService`, an
+accessibility service, also reports when the user is typing and types the result with `ACTION_SET_TEXT` (paste is the
 fallback, because the old clipboard can't be restored). First tested on a
 Galaxy S20 FE (Android 13) on 2026-12-01; status is in `PLAN.md` milestone 5.
 

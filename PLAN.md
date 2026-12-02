@@ -151,8 +151,11 @@ transcription comes later, if at all.
   - `ACTION_PASTE` is the fallback for fields that refuse SET_TEXT.
   - If neither works (no field, some WebViews, games), leave the text on the
     clipboard and say so with a toast.
-  - Show the bubble only while an editable field has focus. The accessibility
-    service sees focus events, so the bubble stays out of the way otherwise.
+  - Show the bubble only while the keyboard is up for an editable,
+    non-password field (on by default, a checkbox in the app). The
+    accessibility service sees focus and window changes; the keyboard is part
+    of the test because many apps keep a field focused after it is put away.
+    The bubble never hides mid-dictation.
 - **Language.** Kotlin, with plain Android APIs. The Rust core is only worth
   bringing in (through uniffi) for on-device transcription.
 - **When the server is `off` or unreachable:** show the error on the bubble and
@@ -174,10 +177,10 @@ can briefly open a transparent activity to start recording.
    `Audio::from_content_type` already maps), tap again to stop and
    `POST /v1/dictate`, then insert through the accessibility service.
 3. Polish: long press to cancel, an error display better than a toast, a
-   retry of the last clip (it stays in the cache), showing the bubble only
-   while a field has focus, and trying the desktop before `dictate`. Done
-   already: dragging with the position remembered, a recording colour, and
-   haptics.
+   retry of the last clip (it stays in the cache), and trying the desktop
+   before `dictate`. Done already: dragging with the position remembered, a
+   recording colour, haptics, and showing the bubble only while typing
+   (built 2026-12-02, not yet tried on the phone).
 4. Later: on-device fallback with whisper.cpp for Android and a tiny model,
    inserting the raw transcript when the server is unreachable.
 
@@ -231,7 +234,7 @@ then run `cargo build --release -p cyhm` there, copy the binary to
 `/usr/local/bin/`, and restart the unit.
 
 **First phone test, 2026-12-01.** The app is in `android/` (Kotlin, no
-libraries; AGP 9.5.3, minSdk 33). The SDK is in `~/Android/Sdk`. On a Galaxy
+libraries; AGP 9.5.3, minSdk 33). The SDK is in `~/Projects/Android` (`ANDROID_HOME`). On a Galaxy
 S20 FE (Android 13), a tap on the bubble over another app recorded (the
 service is started from the app's screen, so it keeps while-in-use mic
 access) and the server got the clip. With no field focused, the text went to
