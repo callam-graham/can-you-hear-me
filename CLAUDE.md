@@ -201,7 +201,15 @@ in `llama-server` matches the GPU score, but only with Ollama's GGUF file
 
 The next steps are in `PLAN.md`; update it as milestones land.
 
-Not built: an Android client, and an embedded STT engine (so no separate
+Android client: `android/` (Kotlin, no libraries, built with the SDK in
+`~/Android/Sdk` and `./gradlew installDebug`). A floating bubble
+(`BubbleService`, a microphone foreground service started from the app's
+screen) records AAC and posts it to `/v1/dictate`; `InsertService`, an
+accessibility service, types the result with `ACTION_SET_TEXT` (paste is the
+fallback, because the old clipboard can't be restored). First tested on a
+Galaxy S20 FE (Android 13) on 2026-12-01; status is in `PLAN.md` milestone 5.
+
+Not built: an embedded STT engine (so no separate
 whisper-server is needed). The Quickshell widget, with its feedback card, is
 in `contrib/quickshell/`. The bar loads it through a symlink, which Quickshell
 does not watch, so after changing it run `touch ~/.config/quickshell/shell.qml`

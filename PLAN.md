@@ -143,14 +143,14 @@ transcription comes later, if at all.
   bubble drawn over other apps (`SYSTEM_ALERT_WINDOW`) starts and stops
   recording. An `AccessibilityService` puts the text into the focused field.
   The app is sideloaded, so Google Play's limits on accessibility services
-  don't apply. Inserting text:
-  - Prefer pasting at the cursor: put the text on the clipboard, call
-    `ACTION_PASTE` on the focused node, then restore the old clipboard. This
-    keeps the field's existing text and the cursor position.
-  - `ACTION_SET_TEXT` replaces the whole field, so use it only as a fallback,
-    building the new value from the node's text and selection.
-  - If neither works (some WebViews, games), leave the text on the clipboard
-    and say so with a toast.
+  don't apply. Inserting text (changed while building it):
+  - `ACTION_SET_TEXT` comes first, with the new value built from the node's
+    text and selection, then `ACTION_SET_SELECTION` puts the cursor after the
+    insert. Pasting was the plan, but the old clipboard can't be put back:
+    Android only lets the focused app or the keyboard read it.
+  - `ACTION_PASTE` is the fallback for fields that refuse SET_TEXT.
+  - If neither works (no field, some WebViews, games), leave the text on the
+    clipboard and say so with a toast.
   - Show the bubble only while an editable field has focus. The accessibility
     service sees focus events, so the bubble stays out of the way otherwise.
 - **Language.** Kotlin, with plain Android APIs. The Rust core is only worth
@@ -159,23 +159,25 @@ transcription comes later, if at all.
   keep the recording so it can be retried. The servers are the desktop and the
   homelab `dictate` container (`cyhm serve`, CPU only); try them in order.
 
-**Risk to check first:** whether Android 14+ lets the microphone be used from
+**Risk to check first** (passed on Android 13, see below): whether Android 14+ lets the microphone be used from
 a foreground service that a tap on an overlay starts. Mic access is a
 "while in use" permission, and the overlay alone may not count as the app being
 in use. Prototype this before anything else. If it fails, a tap on the bubble
 can briefly open a transparent activity to start recording.
 
-**Milestones.**
-1. App skeleton: settings screen for server URLs, token (stored with Android
+**Milestones.** 1 and 2 are done; 3 is partly done.
+1. ✅ App skeleton: settings screen for server URLs, token (stored with Android
    Keystore-backed encrypted preferences) and profile; a "test connection"
    button that calls `/v1/health`. Prototype the overlay plus microphone
    foreground service on a real phone.
-2. Bubble: tap to record 16 kHz mono (AAC/m4a, which
+2. ✅ Bubble: tap to record 16 kHz mono (AAC/m4a, which
    `Audio::from_content_type` already maps), tap again to stop and
    `POST /v1/dictate`, then insert through the accessibility service.
-3. Polish: drag to reposition and remember the position, a recording
-   indicator, long press to cancel, haptics, the last-error display, a retry
-   of the last clip.
+3. Polish: long press to cancel, an error display better than a toast, a
+   retry of the last clip (it stays in the cache), showing the bubble only
+   while a field has focus, and trying the desktop before `dictate`. Done
+   already: dragging with the position remembered, a recording colour, and
+   haptics.
 4. Later: on-device fallback with whisper.cpp for Android and a tiny model,
    inserting the raw transcript when the server is unreachable.
 
@@ -228,8 +230,34 @@ To update it: `git archive HEAD | ssh root@dictate 'tar x -C /opt/src/cyhm'`,
 then run `cargo build --release -p cyhm` there, copy the binary to
 `/usr/local/bin/`, and restart the unit.
 
-Still open: choosing between `base.en` and `small.en` on real clips of the
-user's voice. The cleanup model also rewrote the JFK quote ("ask what" became
+**First phone test, 2026-12-01.** The app is in `android/` (Kotlin, no
+libraries; AGP 9.5.3, minSdk 33). The SDK is in `~/Android/Sdk`. On a Galaxy
+S20 FE (Android 13), a tap on the bubble over another app recorded (the
+service is started from the app's screen, so it keeps while-in-use mic
+access) and the server got the clip. With no field focused, the text went to
+the clipboard, as designed. To set a debug build up without typing the token,
+write `files/setup.json` with `run-as` (see `MainActivity.importSetupFile`).
+- The clip was 4.5 s of 16 kHz AAC, with speech from 0.7 s. stt took 1.0 s;
+  the llm took 2.9 s, cold.
+- `base.en` heard "is the test" for "This is a test". The cause was Silero
+  VAD's 30 ms default padding, not the model or the recorder: the same clip
+  without VAD, with `small.en`, or with `--vad-speech-pad-ms 100` or more was
+  right. All configs now use 200 ms. Silence and room noise still give no
+  text.
+- Not tested yet: inserting into a real field, Android 14+, and how the
+  bubble survives the phone sleeping.
+
+**Real phone clips (4, 2026-12-01):** typing into a focused field worked,
+including in Obsidian and into the middle of existing text. Run through `cyhm
+file` on `dictate`, `base.en` took about 1.1 s per clip and made two mistakes: "and
+a Obsidian" for "in an Obsidian note" and "already-breathisting" for
+"already pre-existing". `small.en` took about 3.6 s and fixed the first
+("re-existing" for the second). The cleanup model fixed neither. (A plain
+`curl` to whisper-server's `/inference` dropped every sentence after the
+first; cyhm's own requests don't, so compare models through `cyhm file`.)
+
+Still open: choosing between `base.en` and `small.en` on more real clips of the
+user's voice; on four clips, `small.en` is better but about 2.5 s slower. The cleanup model also rewrote the JFK quote ("ask what" became
 "but what"), which is worth an eval case.
 
 ## 6. Quickshell widget ✅

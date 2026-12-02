@@ -34,10 +34,13 @@ base_url = "http://127.0.0.1:8178/v1"
 # it holds no GPU memory in between. It must listen at base_url. Leave it out
 # to run the server yourself; one already listening is used as it is.
 # --vad skips the silence in a recording with the Silero model (see the
-# README), so Whisper neither transcribes nor invents text for it.
+# README), so Whisper neither transcribes nor invents text for it. Its default
+# 30 ms of padding cut a soft first word ("This is a test" became "is the
+# test" on a phone clip), so it keeps 200 ms around speech.
 command = ["whisper-server", "-m", "~/.local/share/cyhm/models/ggml-large-v3-turbo-q5_0.bin",
            "--host", "127.0.0.1", "--port", "8178", "--inference-path", "/v1/audio/transcriptions",
-           "--vad", "--vad-model", "~/.local/share/cyhm/models/ggml-silero-v5.1.2.bin", "--suppress-nst"]
+           "--vad", "--vad-model", "~/.local/share/cyhm/models/ggml-silero-v5.1.2.bin",
+           "--vad-speech-pad-ms", "200", "--suppress-nst"]
 
 [stt.openrouter-whisper]
 kind = "openai"
