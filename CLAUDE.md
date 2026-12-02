@@ -72,11 +72,17 @@ Cargo workspace, Rust edition 2024 (let-chains are in use).
     feedback is pruned after `audio_days`. `cyhm feedback` (socket
     `feedback <json>`, defaulting to `last_dictation`) and `POST
     /v1/feedback` (id required) add feedback; `cyhm history export` joins them.
+    `reading` events are passages of `[history] script` read aloud from the
+    phone's Read screen: exact text for training speech-to-text, with the
+    current model's transcript and word error rate as a baseline. They are
+    never pruned; feedback rated `bad` on one means it was misread.
   - `output.rs`: delivers text by piping it to external commands (wtype,
     wl-copy) and shows errors with notify-send.
   - `server.rs`: optional axum HTTP API with bearer-token auth.
     `/v1/dictate` and `/v1/polish` run the full pipeline and save to the
-    history; `/v1/feedback` rates a saved dictation.
+    history; `/v1/feedback` rates a saved dictation. `GET /v1/script` and
+    `POST /v1/reading?passage=ID` serve the reading script and take
+    recordings of it (speech-to-text only, no cleanup).
     `/v1/audio/transcriptions` and `/v1/chat/completions` expose this machine's
     individual backends in OpenAI shape, so another cyhm instance can use it as
     a `kind = "openai"` backend. `cyhm serve` runs only this API (headless).

@@ -301,10 +301,24 @@ Next:
 3. **Mining.** A `cyhm-eval` helper that turns exported records with a
    corrected text into candidate `eval/cases.toml` entries, and suggests words
    for `[polish] vocabulary` from repeated corrections.
-4. **Fine-tuning,** once there are a few hundred corrected pairs: LoRA on the
+4. **Reading script** (built 2026-12-01). For speech-to-text, a read
+   passage gives exact labels, which a dictation can't. The phone app's
+   Read screen shows one passage at a time from `GET /v1/script`, posts the
+   clip to `/v1/reading`, and shows what the current model heard and its
+   word error rate; "I misread it" rates the reading `bad` so training skips
+   it. The script itself is private and not in the repo: about 215
+   passages written from the user's Mattermost posts (personal messages and
+   instructions to the `wheatley` agent) and Claude Code prompts, kept in
+   `~/.local/share/cyhm/corpus/` with those exports, and installed on
+   `dictate` as `/etc/cyhm/script.txt`. It mixes short personal messages,
+   long agent instructions, names and tool names, numbers and times, and
+   spoken commands with self-corrections. Read at a normal pace it is
+   roughly 30 to 40 minutes.
+5. **Fine-tuning,** once there are a few hundred corrected pairs: LoRA on the
    cleanup model (check ROCm support in the training stack first). For
-   Whisper, add a "read these sentences" mode, since a corrected final text is
-   not a verbatim transcript.
+   Whisper, fine-tune `base.en` on the readings (rated `bad` ones left out)
+   once there are about 20 minutes, convert it back to ggml, and compare it
+   with stock `base.en` and `small.en` on held-out readings and real clips.
 
 ## Backlog
 

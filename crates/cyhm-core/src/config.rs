@@ -235,6 +235,10 @@ pub struct HistoryConfig {
     /// and `{out}` ends in `.ogg`. Empty keeps the WAV.
     #[serde(default = "default_encode_command")]
     pub encode_command: Vec<String>,
+    /// Passages to read aloud, one per line, for training a speech-to-text
+    /// model: unlike a dictation, a reading's exact words are known. Served
+    /// at `GET /v1/script`; recordings go to `POST /v1/reading`.
+    pub script: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

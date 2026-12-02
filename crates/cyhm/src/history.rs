@@ -1,8 +1,10 @@
 //! Saves dictations and the feedback given on them, so real mistakes can
 //! become eval cases and, later, training data for models tuned to one voice.
 //!
-//! The store is append-only: `YYYY-MM.jsonl` files of `dictation` and
-//! `feedback` events, plus `audio/<id>.<ext>`. Feedback is its own event
+//! The store is append-only: `YYYY-MM.jsonl` files of `dictation`,
+//! `feedback` and `reading` events, plus `audio/<id>.<ext>`. A reading is a
+//! passage of `[history] script` read aloud: its exact words are known, which
+//! training a speech-to-text model needs and a dictation can't give. Feedback is its own event
 //! naming a dictation's id, so nothing is rewritten, and the folders of
 //! several machines (the desktop, a homelab server) can be merged by
 //! concatenating them. `export` joins each dictation with its feedback.
@@ -160,6 +162,72 @@ impl History {
         self.append(now, &event).await
     }
 
+    /// The reading script's passages, each with how often it has been
+    /// recorded, not counting misread ones.
+    pub async fn script(&self) -> Result<Vec<Passage>> {
+        let Some(path) = &self.config.script else {
+            bail!("no reading script; set `script` under [history]");
+        };
+        let path = expand_home(path);
+        let dir = self.dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let text =
+                std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+            let events = read_events(&dir)?;
+            // A reading rated bad was misread, so its passage still needs one.
+            let misread: HashSet<&str> = events
+                .iter()
+                .filter(|event| event["event"] == "feedback" && event["rating"] == "bad")
+                .filter_map(|event| event["id"].as_str())
+                .collect();
+            let mut recorded: HashMap<String, usize> = HashMap::new();
+            for event in events.iter().filter(|event| {
+                event["event"] == "reading" && !event["id"].as_str().is_some_and(|id| misread.contains(id))
+            }) {
+                if let Some(passage) = event["passage"].as_str() {
+                    *recorded.entry(passage.to_owned()).or_default() += 1;
+                }
+            }
+            Ok(parse_script(&text)
+                .into_iter()
+                .map(|(id, text)| Passage { recorded: recorded.get(&id).copied().unwrap_or(0), id, text })
+                .collect())
+        })
+        .await?
+    }
+
+    /// Saves a recording of a script passage with what the speech-to-text
+    /// model heard, and returns the event. Saved even while paused: reading
+    /// is always deliberate. Written before returning, so the next
+    /// `script()` already counts it.
+    pub async fn record_reading(
+        &self,
+        client: Option<&str>,
+        passage: &Passage,
+        heard: &str,
+        stt_ms: u64,
+        audio: Audio,
+    ) -> Result<Value> {
+        let now = SystemTime::now();
+        let id = new_id(now);
+        let audio = self.save_audio(&id, audio).await?;
+        let event = json!({
+            "event": "reading",
+            "id": id,
+            "time": rfc3339(now),
+            "host": self.host,
+            "client": client,
+            "passage": passage.id,
+            "text": passage.text,
+            "raw": heard,
+            "wer": word_error_rate(&passage.text, heard),
+            "stt_ms": stt_ms,
+            "audio": audio,
+        });
+        self.append(now, &event).await?;
+        Ok(event)
+    }
+
     /// Writes the clip to `audio/`, compressing a WAV when an encoder is
     /// configured. Returns its path relative to the history folder.
     async fn save_audio(&self, id: &str, audio: Audio) -> Result<String> {
@@ -248,11 +316,11 @@ impl History {
 }
 
 /// Deletes recordings older than `age` that have no feedback, and returns how
-/// many. Recordings with feedback are the ones worth training on.
+/// many. Recordings with feedback, and readings, are the ones worth training on.
 fn prune_audio(dir: &Path, age: Duration) -> Result<usize> {
     let with_feedback: HashSet<String> = read_events(dir)?
         .into_iter()
-        .filter(|event| event["event"] == "feedback")
+        .filter(|event| event["event"] == "feedback" || event["event"] == "reading")
         .filter_map(|event| event["id"].as_str().map(String::from))
         .collect();
     let mut deleted = 0;
@@ -294,6 +362,8 @@ fn read_events(dir: &Path) -> Result<Vec<Value>> {
 
 /// Each dictation with its feedback folded in: the latest `rating` and
 /// corrected `text` (as `corrected`) win. Feedback for unknown ids is dropped.
+/// Readings are included too, and `kind` tells the two apart; a reading
+/// rated `bad` was misread, so its text does not match its audio.
 pub fn export(dir: &Path, only_with_feedback: bool) -> Result<Vec<Value>> {
     let events = read_events(&expand_home(dir))?;
     let mut feedback: HashMap<String, (Value, Value)> = HashMap::new();
@@ -308,15 +378,20 @@ pub fn export(dir: &Path, only_with_feedback: bool) -> Result<Vec<Value>> {
         }
     }
     let mut records = Vec::new();
-    for event in events.into_iter().filter(|event| event["event"] == "dictation") {
+    for event in
+        events.into_iter().filter(|event| event["event"] == "dictation" || event["event"] == "reading")
+    {
         let mut record = event;
         let id = record["id"].as_str().unwrap_or_default().to_owned();
         let (rating, corrected) = feedback.get(&id).cloned().unwrap_or((Value::Null, Value::Null));
-        if only_with_feedback && rating.is_null() && corrected.is_null() {
+        // A reading's text is already exact, so it counts as labelled.
+        let labelled = record["event"] == "reading" || !rating.is_null() || !corrected.is_null();
+        if only_with_feedback && !labelled {
             continue;
         }
         if let Some(object) = record.as_object_mut() {
-            object.remove("event");
+            let kind = object.remove("event").unwrap_or_default();
+            object.insert("kind".into(), kind);
             object.insert("rating".into(), rating);
             object.insert("corrected".into(), corrected);
         }
@@ -325,6 +400,63 @@ pub fn export(dir: &Path, only_with_feedback: bool) -> Result<Vec<Value>> {
     // Saving runs in the background, so lines in a file can be out of order.
     records.sort_by(|a, b| a["time"].as_str().cmp(&b["time"].as_str()));
     Ok(records)
+}
+
+/// A passage of the reading script. Its id is a hash of its text, so editing
+/// the script keeps the recordings of passages that did not change.
+#[derive(Debug, Clone, Serialize)]
+pub struct Passage {
+    pub id: String,
+    pub text: String,
+    pub recorded: usize,
+}
+
+/// `(id, text)` for each passage: one per line, skipping blank lines, `#`
+/// comments and repeats.
+fn parse_script(text: &str) -> Vec<(String, String)> {
+    let mut seen = HashSet::new();
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| (passage_id(line), line.to_owned()))
+        .filter(|(id, _)| seen.insert(id.clone()))
+        .collect()
+}
+
+/// 64-bit FNV-1a of the text, in hex. std's hasher is not stable across Rust
+/// releases, and these ids are stored.
+fn passage_id(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+/// Word error rate of `heard` against `reference`: word edits over reference
+/// words, ignoring case and punctuation. A high one on a reading means a weak
+/// model, or a misread passage that would teach the wrong words.
+pub fn word_error_rate(reference: &str, heard: &str) -> f64 {
+    fn words(text: &str) -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| c.is_whitespace() || c == '-' || c == '/')
+            .map(|word| word.chars().filter(|c| c.is_alphanumeric() || *c == '\'').collect::<String>())
+            .filter(|word| !word.is_empty())
+            .collect()
+    }
+    let (reference, heard) = (words(reference), words(heard));
+    if reference.is_empty() {
+        return if heard.is_empty() { 0.0 } else { 1.0 };
+    }
+    let mut previous: Vec<usize> = (0..=heard.len()).collect();
+    for (i, expected) in reference.iter().enumerate() {
+        let mut row = vec![i + 1];
+        for (j, got) in heard.iter().enumerate() {
+            let substitution = previous[j] + usize::from(expected != got);
+            row.push(substitution.min(previous[j + 1] + 1).min(row[j] + 1));
+        }
+        previous = row;
+    }
+    previous[heard.len()] as f64 / reference.len() as f64
 }
 
 /// `20261201T170512-3fa9c1`: sortable by time, and unique enough across
@@ -409,6 +541,7 @@ mod tests {
             keep_audio: true,
             audio_days: 30,
             encode_command: encode_command.iter().map(|arg| arg.to_string()).collect(),
+            script: Some(dir.join("script.txt")),
         })
         .unwrap()
     }
@@ -511,6 +644,52 @@ mod tests {
         assert_eq!(prune_audio(&dir, Duration::ZERO).unwrap(), 1);
         assert!(dir.join("audio/kept.ogg").exists());
         assert!(!dir.join("audio/dropped.ogg").exists());
+    }
+
+    #[test]
+    fn word_error_rate_ignores_case_and_punctuation() {
+        assert_eq!(word_error_rate("This is a test.", "this is a test"), 0.0);
+        assert_eq!(word_error_rate("This is a test.", "is the test"), 0.5);
+        assert_eq!(word_error_rate("already pre-existing text", "already pre existing text"), 0.0);
+        assert_eq!(word_error_rate("in an Obsidian note", "and a Obsidian note"), 0.5);
+        assert_eq!(word_error_rate("", ""), 0.0);
+    }
+
+    #[test]
+    fn passage_ids_are_stable_and_the_script_skips_comments() {
+        assert_eq!(passage_id(""), "cbf29ce484222325");
+        let script = parse_script("# heading\n\nOne.\n  Two.  \nOne.\n");
+        let texts: Vec<_> = script.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts, ["One.", "Two."]);
+        assert_eq!(script[0].0, passage_id("One."));
+    }
+
+    #[tokio::test]
+    async fn readings_are_counted_exported_and_never_pruned() {
+        let dir = tempdir();
+        std::fs::write(dir.join("script.txt"), "This is a test.\nSecond passage.\n").unwrap();
+        let history = history(&dir, &[]);
+        let script = history.script().await.unwrap();
+        assert_eq!(script.len(), 2);
+        assert_eq!(script[0].recorded, 0);
+
+        history.set_paused(true);
+        let event = history
+            .record_reading(Some("phone"), &script[0], "is the test", 900, Audio::wav(vec![1]))
+            .await
+            .unwrap();
+        assert_eq!(event["wer"], 0.5);
+        assert_eq!(history.script().await.unwrap()[0].recorded, 1);
+
+        let exported = export(&dir, true).unwrap();
+        assert_eq!(exported.len(), 1);
+        assert_eq!(exported[0]["kind"], "reading");
+        assert_eq!(exported[0]["text"], "This is a test.");
+        let id = event["id"].as_str().unwrap().to_owned();
+        history.feedback(&Feedback { id: Some(id), rating: Some(Rating::Bad), text: None }).await.unwrap();
+        assert_eq!(export(&dir, true).unwrap()[0]["rating"], "bad");
+        assert_eq!(history.script().await.unwrap()[0].recorded, 0, "a misread one doesn't count");
+        assert_eq!(prune_audio(&dir, Duration::ZERO).unwrap(), 0);
     }
 
     /// A fresh folder under the system temp dir, unique to the calling test.

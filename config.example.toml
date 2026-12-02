@@ -149,3 +149,6 @@ append = ""          # e.g. " " to keep dictating sentence after sentence
 # audio_days = 30
 # A saved WAV is compressed with this; empty keeps the WAV.
 # encode_command = ["ffmpeg", "-loglevel", "error", "-i", "{in}", "-c:a", "libopus", "-b:a", "32k", "{out}"]
+# Passages to read aloud from the phone app, one per line (blank lines and
+# lines starting with # are skipped). Readings are kept for training.
+# script = "~/.config/cyhm/script.txt"

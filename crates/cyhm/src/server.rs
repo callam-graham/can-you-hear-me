@@ -7,6 +7,11 @@
 //! When the history is on, the `Dictation` has an `id`, and
 //! `POST /v1/feedback` takes `{"id", "rating": "good"|"bad", "text"}` for it.
 //!
+//! For training on a voice, `GET /v1/script` lists `[history] script`'s
+//! passages, and `POST /v1/reading?passage=ID` takes a recording of one. It
+//! is transcribed but not cleaned up, and the reply says what was heard and
+//! the word error rate, so a misread passage can be recorded again.
+//!
 //! The server is also a gateway to its own backends, in the shape other
 //! devices already speak: `POST /v1/audio/transcriptions` and
 //! `POST /v1/chat/completions`. There `model` names one of this server's `stt`
@@ -31,7 +36,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::daemon::{Daemon, State as DaemonState};
-use crate::history::Feedback;
+use crate::history::{Feedback, Passage};
 
 const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
 
@@ -48,6 +53,8 @@ pub async fn serve(daemon: Arc<Daemon>, config: &ServerConfig) -> Result<()> {
         .route("/v1/dictate", post(dictate))
         .route("/v1/polish", post(polish))
         .route("/v1/feedback", post(feedback))
+        .route("/v1/script", get(script))
+        .route("/v1/reading", post(reading))
         .route("/v1/audio/transcriptions", post(transcriptions))
         .route("/v1/chat/completions", post(chat_completions))
         .route("/v1/health", get(|| async { Json(json!({ "ok": true })) }))
@@ -88,7 +95,7 @@ async fn dictate(
     if let Some(refusal) = refuse_when_off(&daemon) {
         return refusal;
     }
-    let client = match client_name(&params) {
+    let client = match client_name(params.client.as_deref()) {
         Ok(client) => client,
         Err(message) => return failure(StatusCode::BAD_REQUEST, message),
     };
@@ -112,7 +119,7 @@ async fn polish(State(daemon): State<Arc<Daemon>>, Query(params): Query<Params>,
     if let Some(refusal) = refuse_when_off(&daemon) {
         return refusal;
     }
-    let client = match client_name(&params) {
+    let client = match client_name(params.client.as_deref()) {
         Ok(client) => client,
         Err(message) => return failure(StatusCode::BAD_REQUEST, message),
     };
@@ -135,7 +142,7 @@ async fn polish(State(daemon): State<Arc<Daemon>>, Query(params): Query<Params>,
 /// dictation" could be someone else's.
 async fn feedback(State(daemon): State<Arc<Daemon>>, Json(feedback): Json<Feedback>) -> Response {
     if daemon.history.is_none() {
-        return failure(StatusCode::NOT_FOUND, "history is off on this server");
+        return failure(StatusCode::NOT_FOUND, HISTORY_OFF);
     }
     if feedback.id.is_none() {
         return failure(StatusCode::BAD_REQUEST, "feedback needs the dictation's `id`");
@@ -147,8 +154,8 @@ async fn feedback(State(daemon): State<Arc<Daemon>>, Json(feedback): Json<Feedba
 }
 
 /// `?client=`, limited to a short plain name since it is stored as given.
-fn client_name(params: &Params) -> Result<Option<String>, &'static str> {
-    match &params.client {
+fn client_name(client: Option<&str>) -> Result<Option<String>, &'static str> {
+    match client {
         Some(name)
             if name.is_empty()
                 || name.len() > 64
@@ -156,7 +163,76 @@ fn client_name(params: &Params) -> Result<Option<String>, &'static str> {
         {
             Err("`client` must be 1-64 letters, digits, `-`, `_` or `.`")
         }
-        client => Ok(client.clone()),
+        client => Ok(client.map(String::from)),
+    }
+}
+
+const HISTORY_OFF: &str = "history is off on this server";
+
+async fn script(State(daemon): State<Arc<Daemon>>) -> Response {
+    let Some(history) = &daemon.history else {
+        return failure(StatusCode::NOT_FOUND, HISTORY_OFF);
+    };
+    match history.script().await {
+        Ok(passages) => Json(json!({ "passages": passages })).into_response(),
+        Err(error) => failure(StatusCode::NOT_FOUND, &format!("{error:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct ReadingParams {
+    passage: String,
+    client: Option<String>,
+}
+
+/// A recording of one script passage. Only speech-to-text runs: the passage
+/// is the exact text, and what the model heard is the baseline to beat.
+async fn reading(
+    State(daemon): State<Arc<Daemon>>,
+    Query(params): Query<ReadingParams>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(history) = daemon.history.clone() else {
+        return failure(StatusCode::NOT_FOUND, HISTORY_OFF);
+    };
+    if body.is_empty() {
+        return failure(StatusCode::BAD_REQUEST, "the request body must be audio");
+    }
+    if let Some(refusal) = refuse_when_off(&daemon) {
+        return refusal;
+    }
+    let client = match client_name(params.client.as_deref()) {
+        Ok(client) => client,
+        Err(message) => return failure(StatusCode::BAD_REQUEST, message),
+    };
+    let passage: Passage = match history.script().await {
+        Ok(passages) => match passages.into_iter().find(|passage| passage.id == params.passage) {
+            Some(passage) => passage,
+            None => return failure(StatusCode::NOT_FOUND, "no such passage in the script"),
+        },
+        Err(error) => return failure(StatusCode::NOT_FOUND, &format!("{error:#}")),
+    };
+    let content_type = headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok());
+    let audio = Audio::from_content_type(content_type, body.to_vec());
+    let config = daemon.pipeline.config();
+    let backend = config.profiles[&daemon.status.borrow().profile].stt.clone();
+    daemon.backends.hold();
+    if let Err(error) = daemon.backends.prepare_stt(&backend).await {
+        eprintln!("cyhm: starting stt `{backend}`: {error:#}");
+    }
+    let started = std::time::Instant::now();
+    // The same hints a dictation gets, so the error rate is the one dictating sees.
+    let result = daemon.pipeline.transcribe_with(&backend, &audio, &config.polish.vocabulary).await;
+    let stt_ms = started.elapsed().as_millis() as u64;
+    daemon.backends.release_later();
+    let heard = match result {
+        Ok(heard) => heard,
+        Err(error) => return failure(StatusCode::BAD_GATEWAY, &format!("{error:#}")),
+    };
+    match history.record_reading(client.as_deref(), &passage, heard.trim(), stt_ms, audio).await {
+        Ok(event) => Json(event).into_response(),
+        Err(error) => failure(StatusCode::INTERNAL_SERVER_ERROR, &format!("{error:#}")),
     }
 }
 
