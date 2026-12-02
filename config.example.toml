@@ -122,6 +122,10 @@ silence_dbfs = -50.0
 
 [output]
 method = "type"      # "type", "paste" (clipboard + shortcut), or "clipboard"
+# wtype 0.4 and older can put a character on Backspace's keycode, which
+# Chromium and Electron apps obey, so a few characters go missing ("looks
+# good." arrives as "looks goo"). Upstream fixed it after 0.4 (commit 82bca82);
+# until a release has it, build wtype from git and give its path here.
 type_command = ["wtype", "-"]
 copy_command = ["wl-copy"]
 paste_command = ["wtype", "-M", "ctrl", "v", "-m", "ctrl"]

@@ -154,6 +154,13 @@ demand (startup is about 0.4 s), from the official
 `whisper-cpp` package plus `ggml-vulkan` (a GPU backend plugin loaded from
 `/usr/lib/ggml/`). The HTTP API defaults to port 8177.
 
+Typing uses a `wtype` built from upstream git (commit 82bca82) at
+`~/.local/lib/cyhm/wtype`, set as `[output] type_command` in the user config.
+Arch's `wtype` 0.4 gives each distinct character the next keycode, so the 14th
+lands on evdev 14 (Backspace), and Chromium/Electron apps delete the previous
+character instead of typing it. Reproduced and verified with a test Electron
+window, for both a textarea and a contenteditable.
+
 The user avoids AUR packages for security reasons. Prefer official Arch repo
 packages (or building from this repo) in install instructions and suggestions.
 
