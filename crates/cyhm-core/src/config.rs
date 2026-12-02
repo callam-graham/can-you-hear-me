@@ -181,6 +181,10 @@ pub struct OutputConfig {
     pub copy_command: Vec<String>,
     #[serde(default = "default_paste_command")]
     pub paste_command: Vec<String>,
+    /// Pressed for each line break when typing, instead of typing it: a plain
+    /// Enter submits the message in many chat apps. Empty types line breaks as is.
+    #[serde(default = "default_newline_command")]
+    pub newline_command: Vec<String>,
     /// Appended to every result, e.g. `" "` to keep dictating sentence after sentence.
     #[serde(default)]
     pub append: String,
@@ -196,6 +200,7 @@ impl Default for OutputConfig {
             type_command: default_type_command(),
             copy_command: default_copy_command(),
             paste_command: default_paste_command(),
+            newline_command: default_newline_command(),
             append: String::new(),
             notify_command: default_notify_command(),
         }
@@ -304,6 +309,9 @@ fn default_copy_command() -> Vec<String> {
 }
 fn default_paste_command() -> Vec<String> {
     strings(&["wtype", "-M", "ctrl", "v", "-m", "ctrl"])
+}
+fn default_newline_command() -> Vec<String> {
+    strings(&["wtype", "-M", "shift", "-k", "Return", "-m", "shift"])
 }
 fn default_notify_command() -> Vec<String> {
     strings(&["notify-send", "--app-name=cyhm", "cyhm"])

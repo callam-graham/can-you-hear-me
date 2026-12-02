@@ -77,7 +77,9 @@ Cargo workspace, Rust edition 2024 (let-chains are in use).
     current model's transcript and word error rate as a baseline. They are
     never pruned; feedback rated `bad` on one means it was misread.
   - `output.rs`: delivers text by piping it to external commands (wtype,
-    wl-copy) and shows errors with notify-send.
+    wl-copy) and shows errors with notify-send. When typing, each line break
+    is `[output] newline_command` (Shift+Enter) rather than Enter, which
+    sends the message early in chat apps and coding agents.
   - `server.rs`: optional axum HTTP API with bearer-token auth.
     `/v1/dictate` and `/v1/polish` run the full pipeline and save to the
     history; `/v1/feedback` rates a saved dictation. `GET /v1/script` and

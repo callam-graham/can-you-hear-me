@@ -10,13 +10,48 @@ use tokio::process::Command;
 pub async fn deliver(config: &OutputConfig, text: &str) -> Result<()> {
     let text = format!("{text}{}", config.append);
     match config.method {
-        OutputMethod::Type => run(&config.type_command, Some(&text)).await,
+        OutputMethod::Type => type_text(config, &text).await,
         OutputMethod::Clipboard => run(&config.copy_command, Some(&text)).await,
         OutputMethod::Paste => {
             run(&config.copy_command, Some(&text)).await?;
             run(&config.paste_command, None).await
         }
     }
+}
+
+/// Types each line, pressing `newline_command` between them.
+async fn type_text(config: &OutputConfig, text: &str) -> Result<()> {
+    if config.newline_command.is_empty() {
+        return run(&config.type_command, Some(text)).await;
+    }
+    for piece in split_lines(text) {
+        match piece {
+            Piece::Text(line) => run(&config.type_command, Some(line)).await?,
+            Piece::Newline => run(&config.newline_command, None).await?,
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+enum Piece<'a> {
+    Text(&'a str),
+    Newline,
+}
+
+/// Splits at line breaks (`\r\n` counts as one), leaving out empty text.
+fn split_lines(text: &str) -> Vec<Piece<'_>> {
+    let mut pieces = Vec::new();
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            pieces.push(Piece::Newline);
+        }
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if !line.is_empty() {
+            pieces.push(Piece::Text(line));
+        }
+    }
+    pieces
 }
 
 /// Shows a desktop notification. Best effort: a missing notifier is not an error.
@@ -43,4 +78,20 @@ async fn run(command: &[String], stdin: Option<&str>) -> Result<()> {
         bail!("`{program}` failed ({status})");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_breaks_become_key_presses() {
+        use Piece::*;
+        assert_eq!(split_lines("one line"), [Text("one line")]);
+        assert_eq!(
+            split_lines("Hi,\n\n- one\r\n- two\n"),
+            [Text("Hi,"), Newline, Newline, Text("- one"), Newline, Text("- two"), Newline]
+        );
+        assert!(split_lines("").is_empty());
+    }
 }

@@ -129,6 +129,10 @@ method = "type"      # "type", "paste" (clipboard + shortcut), or "clipboard"
 type_command = ["wtype", "-"]
 copy_command = ["wl-copy"]
 paste_command = ["wtype", "-M", "ctrl", "v", "-m", "ctrl"]
+# With method = "type", each line break is this key instead: Shift+Enter starts
+# a new line in chat apps and coding agents, where a plain Enter would send the
+# message half-dictated. Set to [] to type line breaks as Enter.
+newline_command = ["wtype", "-M", "shift", "-k", "Return", "-m", "shift"]
 append = ""          # e.g. " " to keep dictating sentence after sentence
 
 # --- HTTP API for other devices (optional) ---------------------------------
