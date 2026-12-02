@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Types the text you dictate with the cyhm bubble into the field you are editing. It reads only the focused text field, and only to insert text into it.</string>
+</resources>
