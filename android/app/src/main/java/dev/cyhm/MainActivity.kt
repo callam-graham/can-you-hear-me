@@ -82,6 +82,12 @@ class MainActivity : Activity() {
             startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
+        heading("Training")
+        button("Read passages aloud") { startActivity(Intent(this, ReadActivity::class.java)) }
+        column.addView(TextView(this).apply {
+            text = "Reads the server's script, so a speech-to-text model can be tuned to your voice."
+        })
+
         heading("Bubble")
         bubbleButton = button("Show bubble") { toggleBubble() }
         column.addView(TextView(this).apply {

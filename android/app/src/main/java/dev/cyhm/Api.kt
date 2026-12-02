@@ -10,6 +10,12 @@ import org.json.JSONObject
 /** What the server made of a clip. `id` is set when the server saved it to its history. */
 data class Dictation(val text: String, val raw: String, val id: String?)
 
+/** A passage of the server's reading script, and how often it has been recorded. */
+data class Passage(val id: String, val text: String, val recorded: Int)
+
+/** A saved reading: what the speech-to-text model heard, and its word error rate against the passage. */
+data class Reading(val id: String, val heard: String, val wer: Double)
+
 /**
  * The cyhm HTTP API (see `crates/cyhm/src/server.rs`). Calls block, so run
  * them off the main thread.
@@ -30,6 +36,27 @@ class Api(private val settings: Settings) {
             raw = reply.optString("raw"),
             id = reply.optString("id").ifEmpty { null },
         )
+    }
+
+    fun script(): List<Passage> {
+        val passages = request("GET", "/v1/script", null, null).getJSONArray("passages")
+        return (0 until passages.length()).map { index ->
+            val passage = passages.getJSONObject(index)
+            Passage(passage.getString("id"), passage.getString("text"), passage.optInt("recorded"))
+        }
+    }
+
+    fun reading(passage: Passage, clip: File): Reading {
+        val client = URLEncoder.encode(settings.client.ifEmpty { "phone" }, "UTF-8")
+        val path = "/v1/reading?passage=${passage.id}&client=$client"
+        val reply = request("POST", path, "audio/mp4", clip.readBytes())
+        return Reading(reply.getString("id"), reply.optString("raw"), reply.optDouble("wer", 1.0))
+    }
+
+    /** Marks a saved reading as misread, so training leaves it out. */
+    fun misread(reading: Reading) {
+        val body = JSONObject().put("id", reading.id).put("rating", "bad").toString().toByteArray()
+        request("POST", "/v1/feedback", "application/json", body)
     }
 
     private fun request(method: String, path: String, contentType: String?, body: ByteArray?): JSONObject {

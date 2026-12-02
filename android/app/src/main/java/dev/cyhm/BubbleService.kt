@@ -12,7 +12,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.media.MediaRecorder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -50,9 +49,7 @@ class BubbleService : Service() {
     private val network = Executors.newSingleThreadExecutor()
 
     private var state = State.IDLE
-    private var recorder: MediaRecorder? = null
-    private var startedAt = 0L
-    private val clip by lazy { File(cacheDir, "clip.m4a") }
+    private val recorder by lazy { ClipRecorder(this, File(cacheDir, "clip.m4a")) }
     private val stopAtLimit = Runnable { if (state == State.RECORDING) stopAndSend() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -79,8 +76,7 @@ class BubbleService : Service() {
     override fun onDestroy() {
         running = false
         main.removeCallbacks(stopAtLimit)
-        recorder?.let { runCatching { it.stop() }; it.release() }
-        recorder = null
+        if (recorder.recording) recorder.stop()
         if (::bubble.isInitialized) runCatching { windows.removeView(bubble) }
         network.shutdownNow()
         super.onDestroy()
@@ -162,28 +158,13 @@ class BubbleService : Service() {
     }
 
     private fun startRecording() {
-        clip.delete()
-        val recorder = MediaRecorder(this)
         try {
-            // VOICE_RECOGNITION skips the noise suppression and gain control
-            // tuned for calls, which can garble words for a transcriber.
-            recorder.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            recorder.setAudioSamplingRate(16_000)
-            recorder.setAudioChannels(1)
-            recorder.setAudioEncodingBitRate(32_000)
-            recorder.setOutputFile(clip)
-            recorder.prepare()
             recorder.start()
         } catch (error: Exception) {
-            recorder.release()
             Log.w(TAG, "cannot record", error)
             fail("Cannot record: ${error.message ?: error.javaClass.simpleName}")
             return
         }
-        this.recorder = recorder
-        startedAt = System.currentTimeMillis()
         main.postDelayed(stopAtLimit, MAX_RECORDING_MS)
         state = State.RECORDING
         bubble.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -192,13 +173,10 @@ class BubbleService : Service() {
 
     private fun stopAndSend() {
         main.removeCallbacks(stopAtLimit)
-        val recorder = this.recorder ?: return
-        this.recorder = null
-        val stopped = runCatching { recorder.stop() }.isSuccess
-        recorder.release()
+        if (!recorder.recording) return
+        val usable = recorder.stop()
         bubble.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        // stop() throws when nothing was captured, as for a double tap.
-        if (!stopped || System.currentTimeMillis() - startedAt < MIN_RECORDING_MS) {
+        if (!usable) {
             state = State.IDLE
             render()
             return
@@ -206,7 +184,7 @@ class BubbleService : Service() {
         state = State.SENDING
         render()
         network.execute {
-            val result = runCatching { Api(settings).dictate(clip) }
+            val result = runCatching { Api(settings).dictate(recorder.file) }
             main.post { finish(result) }
         }
     }
@@ -289,8 +267,6 @@ class BubbleService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "dev.cyhm.STOP"
         private const val MAX_RECORDING_MS = 5 * 60 * 1000L
-        /** Shorter than this is a double tap, not speech. */
-        private const val MIN_RECORDING_MS = 400L
 
         @Volatile
         var running = false

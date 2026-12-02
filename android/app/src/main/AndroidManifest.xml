@@ -29,6 +29,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ReadActivity"
+            android:exported="false"
+            android:label="Read for training" />
+
         <service
             android:name=".BubbleService"
             android:exported="false"
