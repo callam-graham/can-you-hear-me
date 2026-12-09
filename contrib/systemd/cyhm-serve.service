@@ -1,5 +1,5 @@
-# Runs `cyhm serve` as a system service on a headless box (the homelab
-# `dictate` container), for phones and other machines to use over the network.
+# Runs `cyhm serve` as a system service on a headless box (such as a
+# homelab container), for phones and other machines to use over the network.
 # Install, as root:
 #   useradd --system --no-create-home --shell /usr/sbin/nologin cyhm
 #   install -m755 cyhm whisper-server llama-server /usr/local/bin/

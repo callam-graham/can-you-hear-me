@@ -210,8 +210,8 @@ drops a 16-bit WAV whose loudest 50 ms window is below `[record] silence_dbfs`
 `whisper-server` runs with `--vad` and the Silero model, which also trims
 silence inside speech. Compressed audio (from a phone) skips the first check.
 
-Homelab server: the `dictate` LXC (Tailscale SSH `root@dictate`, 6 CPU cores,
-6 GB RAM, no GPU) runs `cyhm serve` for the phone as the `cyhm-serve` system unit, on `100.64.0.42:8177`. On its CPU,
+Homelab server: an LXC container (reached over Tailscale SSH, 6 CPU cores,
+6 GB RAM, no GPU) runs `cyhm serve` for the phone as the `cyhm-serve` system unit, on its Tailscale address, port 8177. On its CPU,
 `base.en` transcribes an 11 s clip in about 1 s; Turbo takes 24 s. `qwen2.5:1.5b`
 in `llama-server` matches the GPU score, but only with Ollama's GGUF file
 (Qwen's official Q4_K_M scores 20/31). Details are in `PLAN.md` milestone 5.

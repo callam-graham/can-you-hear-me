@@ -157,7 +157,7 @@ transcription comes later, if at all.
   bringing in (through uniffi) for on-device transcription.
 - **When the server is `off` or unreachable:** show the error on the bubble and
   keep the recording so it can be retried. The servers are the desktop and the
-  homelab `dictate` container (`cyhm serve`, CPU only); try them in order.
+  homelab container (`cyhm serve`, CPU only); try them in order.
 
 **Risk to check first** (passed on Android 13, see below): whether Android 14+ lets the microphone be used from
 a foreground service that a tap on an overlay starts. Mic access is a
@@ -175,7 +175,7 @@ can briefly open a transparent activity to start recording.
    `POST /v1/dictate`, then insert through the accessibility service.
 3. Polish: long press to cancel, an error display better than a toast, a
    retry of the last clip (it stays in the cache), and trying the desktop
-   before `dictate`. Done already: dragging with the position remembered, a
+   before the homelab. Done already: dragging with the position remembered, a
    recording colour, haptics, and showing the bubble only while typing
    (built 2026-12-02, not yet tried on the phone).
 4. Later: on-device fallback with whisper.cpp for Android and a tiny model,
@@ -188,9 +188,9 @@ can briefly open a transparent activity to start recording.
   converts with ffmpeg, which the package depends on).
 - Note that `cyhm off` makes the phone get a 503, by design.
 
-**The `dictate` container (measured 2026-12-01).** An LXC container on the
+**The homelab container (measured 2026-12-01).** An LXC container on the
 homelab: Debian 13, 6 CPU cores (AVX2, no GPU), 6 GB RAM,
-reached as `root@dictate` over Tailscale SSH. whisper.cpp v1.9.6 and llama.cpp
+reached as root over Tailscale SSH. whisper.cpp v1.9.6 and llama.cpp
 b12907 are built from source in `/opt/src` with `GGML_NATIVE`. The models are in
 `/opt/models`. Nothing runs as a service yet. Timings below use 6 threads:
 
@@ -214,7 +214,7 @@ b12907 are built from source in `/opt/src` with `GGML_NATIVE`. The models are in
 
 **Set up 2026-12-01.** `cyhm serve` runs as the `cyhm-serve` system unit
 (`contrib/systemd/cyhm-serve.service`) as user `cyhm`, from
-`/etc/cyhm/config.toml`, on `100.64.0.42:8177` (Tailscale only). The bearer
+`/etc/cyhm/config.toml`, on its Tailscale address, port 8177 (Tailscale only). The bearer
 token is in `/etc/cyhm/token`. It uses `base.en` and `llama-server`, both
 started on demand (`idle_seconds = 900`). `ffmpeg` is from Debian, and
 `whisper-server --convert` accepts m4a. `cyhm` is built in `/opt/src/cyhm`
@@ -226,7 +226,7 @@ Results, measured from the desktop:
 - A wrong token gets 401.
 - Stopping the unit leaves neither server running.
 
-To update it: `git archive HEAD | ssh root@dictate 'tar x -C /opt/src/cyhm'`,
+To update it: `git archive HEAD | ssh root@<homelab-host> 'tar x -C /opt/src/cyhm'`,
 then run `cargo build --release -p cyhm` there, copy the binary to
 `/usr/local/bin/`, and restart the unit.
 
@@ -249,7 +249,7 @@ write `files/setup.json` with `run-as` (see `MainActivity.importSetupFile`).
 
 **Real phone clips (4, 2026-12-01):** typing into a focused field worked,
 including in Obsidian and into the middle of existing text. Run through `cyhm
-file` on `dictate`, `base.en` took about 1.1 s per clip and made two mistakes: "and
+file` on the homelab, `base.en` took about 1.1 s per clip and made two mistakes: "and
 a Obsidian" for "in an Obsidian note" and "already-breathisting" for
 "already pre-existing". `small.en` took about 3.6 s and fixed the first
 ("re-existing" for the second). The cleanup model fixed neither. (A plain
@@ -310,7 +310,7 @@ Next:
    passages written from the user's Mattermost posts (personal messages and
    instructions to the `wheatley` agent) and Claude Code prompts, kept in
    `~/.local/share/cyhm/corpus/` with those exports, and installed on
-   `dictate` as `/etc/cyhm/script.txt`. It mixes short personal messages,
+   the homelab as `/etc/cyhm/script.txt`. It mixes short personal messages,
    long agent instructions, names and tool names, numbers and times, and
    spoken commands with self-corrections. Read at a normal pace it is
    roughly 30 to 40 minutes.
