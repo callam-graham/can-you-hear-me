@@ -20,7 +20,7 @@ mic ──► speech-to-text ──► cleanup LLM ──► typed into the focu
 - **Light on the GPU.** Nothing is loaded while you aren't dictating, and the
   defaults use about 2.3 GB of VRAM while you are. `cyhm off` frees it all at
   once, for when a game needs the whole card.
-- **Fast.** On an RX 6800 XT, a short sentence is typed 0.2 to 0.3 s after you
+- **Fast.** On a desktop GPU, a short sentence is typed 0.2 to 0.3 s after you
   stop talking, and a 350-character one in about 0.75 s.
 - **Swappable backends with fallback.** Speech-to-text and cleanup are any
   OpenAI-style server or the `claude` CLI, paired into profiles. If one fails,
@@ -168,7 +168,7 @@ cargo run --release -p cyhm-eval -- -p qwen2.5-1.5b -v   # one model, every repl
 ```
 
 Pull the models first (`ollama pull qwen2.5:1.5b`, ...). Results on the 31
-cases, on an RX 6800 XT:
+cases:
 
 | Model | Passed |
 | --- | --- |
@@ -265,7 +265,7 @@ The accessibility service is what lets the app type into other apps. It reads
 only the focused text field, and only to insert text into it. The app warns if
 the server address is plain HTTP outside Tailscale.
 
-So far it has been used on one phone, a Galaxy S20 FE on Android 13.
+So far it has been used on one phone, running Android 13.
 
 ## Status bar widget
 
