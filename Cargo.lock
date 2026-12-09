@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "cyhm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "cyhm-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -337,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "cyhm-eval"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
