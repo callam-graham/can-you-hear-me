@@ -77,8 +77,8 @@ class Settings(context: Context) {
     }
 
     companion object {
-        /** The homelab `dictate` container, over Tailscale. */
-        const val DEFAULT_SERVER = "http://100.64.0.42:8177"
+        /** No server until the user enters one: every setup has its own address. */
+        const val DEFAULT_SERVER = ""
         private const val KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "cyhm-token"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

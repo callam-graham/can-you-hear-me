@@ -184,7 +184,7 @@ the service leaves no `whisper-server` and nothing in `ollama ps`.
 fallback rules against mock servers, and `backends.rs` has tests for spawning
 and the hold/release timer. CI is GitHub Actions (`.github/workflows/ci.yml`: fmt, clippy, tests), first
 green on 2026-12-09. The repository is on GitHub as
-`callam-graham/can-you-hear-me` (private); the old Forgejo remote is kept as
+`callam-graham/can-you-hear-me` (public); the old Forgejo remote is kept as
 `forgejo`.
 
 Eval results on 2026-11-30 (31 cases): `qwen2.5:1.5b` 24/31 at 1.2 GB VRAM

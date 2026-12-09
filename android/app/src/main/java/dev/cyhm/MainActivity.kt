@@ -65,7 +65,7 @@ class MainActivity : Activity() {
         }
 
         heading("Server")
-        server = field("http://100.64.0.42:8177", settings.serverUrl, InputType.TYPE_TEXT_VARIATION_URI)
+        server = field("http://100.x.y.z:8177", settings.serverUrl, InputType.TYPE_TEXT_VARIATION_URI)
         token = field("Bearer token", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         token.hint = if (settings.token.isEmpty()) "Bearer token" else "Token saved (type to replace)"
         client = field("Name in the server's history", settings.client, InputType.TYPE_CLASS_TEXT)

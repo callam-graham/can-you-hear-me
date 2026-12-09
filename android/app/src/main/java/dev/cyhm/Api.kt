@@ -60,6 +60,8 @@ class Api(private val settings: Settings) {
     }
 
     private fun request(method: String, path: String, contentType: String?, body: ByteArray?): JSONObject {
+        // A relative URI would fail in toURL() with a message that names no cause.
+        if (settings.serverUrl.isEmpty()) throw IOException("no server address is set; enter one in the app")
         val url = URI(settings.serverUrl + path).toURL()
         val connection = url.openConnection() as HttpURLConnection
         try {
