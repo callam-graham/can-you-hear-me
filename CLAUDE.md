@@ -149,8 +149,8 @@ need no daemon, mic, or desktop. User config lives at `~/.config/cyhm/config.tom
 
 ## This machine
 
-Arch Linux with the niri Wayland compositor and an AMD RX 6800 XT (16 GB,
-gfx1030). `ollama-rocm` runs as a system service on `127.0.0.1:11434`.
+Arch Linux with the niri Wayland compositor and an AMD GPU with 16 GB of
+VRAM. `ollama-rocm` runs as a system service on `127.0.0.1:11434`.
 whisper.cpp runs as `whisper-server` on port 8178, started by the daemon on
 demand (startup is about 0.4 s), from the official
 `whisper-cpp` package plus `ggml-vulkan` (a GPU backend plugin loaded from
@@ -174,7 +174,7 @@ release cycle, `cyhm off`/`on`, and shutdown on SIGTERM.
 
 Real voice test passed (2026-12-01), with the daemon running as the systemd user
 service, bound to Mod+D in niri, and typing through `wtype` into real windows.
-The mic is a HyperX Quadcast. `pw-record` takes the default source, which is the
+`pw-record` takes the default source, which is the
 raw mic rather than `easyeffects_source`, so EasyEffects' noise gate does not
 clip the first word. Warm timings: 0.2–0.3 s from stop to text for a short
 sentence and about 0.75 s for 350 characters (stt 372 ms, llm 383 ms). The
@@ -226,7 +226,7 @@ from the app's screen), shown by default only while the keyboard is up for a
 text field, records AAC and posts it to `/v1/dictate`; `InsertService`, an
 accessibility service, also reports when the user is typing and types the result with `ACTION_SET_TEXT` (paste is the
 fallback, because the old clipboard can't be restored). First tested on a
-Galaxy S20 FE (Android 13) on 2026-12-01; status is in `PLAN.md` milestone 5.
+phone running Android 13 on 2026-12-01; status is in `PLAN.md` milestone 5.
 
 Not built: an embedded STT engine (so no separate
 whisper-server is needed). The Quickshell widget, with its feedback card, is

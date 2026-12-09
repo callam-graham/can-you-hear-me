@@ -190,8 +190,8 @@ can briefly open a transparent activity to start recording.
   converts with ffmpeg, which the package depends on).
 - Note that `cyhm off` makes the phone get a 503, by design.
 
-**The `dictate` container (measured 2026-12-01).** A Proxmox LXC on the
-homelab: Debian 13, 6 cores of a Ryzen 7 5825U (AVX2, no GPU), 6 GB RAM,
+**The `dictate` container (measured 2026-12-01).** An LXC container on the
+homelab: Debian 13, 6 CPU cores (AVX2, no GPU), 6 GB RAM,
 reached as `root@dictate` over Tailscale SSH. whisper.cpp v1.9.6 and llama.cpp
 b12907 are built from source in `/opt/src` with `GGML_NATIVE`. The models are in
 `/opt/models`. Nothing runs as a service yet. Timings below use 6 threads:
@@ -233,8 +233,8 @@ then run `cargo build --release -p cyhm` there, copy the binary to
 `/usr/local/bin/`, and restart the unit.
 
 **First phone test, 2026-12-01.** The app is in `android/` (Kotlin, no
-libraries; AGP 9.5.3, minSdk 33). The SDK is in `~/Projects/Android` (`ANDROID_HOME`). On a Galaxy
-S20 FE (Android 13), a tap on the bubble over another app recorded (the
+libraries; AGP 9.5.3, minSdk 33). The SDK is in `~/Projects/Android` (`ANDROID_HOME`). On a phone
+running Android 13, a tap on the bubble over another app recorded (the
 service is started from the app's screen, so it keeps while-in-use mic
 access) and the server got the clip. With no field focused, the text went to
 the clipboard, as designed. To set a debug build up without typing the token,
