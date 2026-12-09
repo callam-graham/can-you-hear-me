@@ -94,16 +94,14 @@ focus changes during processing.
 
 **Merged into `main` 2026-12-01** (fast-forward).
 
-After milestones 1 and 2 pass: fast-forward `main` and push to `origin`
-(Forgejo on the tailnet at the time; GitHub since 2026-12-09).
+After milestones 1 and 2 pass: fast-forward `main` and push to `origin`.
 
 ## 4. Automated tests for the tricky parts ✅
 
 **Landed 2026-11-30.** Pipeline and backends tests as listed below; they run in
 about 1.5 s and need no GPU or services. `cargo fmt` is adopted with
-`rustfmt.toml` (width 110, which matched the existing code). The workflow was
-written for Forgejo Actions and never ran there. The repo moved to GitHub on
-2026-12-09, where it is `.github/workflows/ci.yml` and passes.
+`rustfmt.toml` (width 110, which matched the existing code). CI is
+`.github/workflows/ci.yml`, first green on 2026-12-09.
 
 **Pipeline fallback** (`cyhm-core`, `tests/pipeline.rs`). Add `axum` as a
 dev-dependency and start mock `/audio/transcriptions` and `/chat/completions`
