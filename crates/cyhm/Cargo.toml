@@ -12,8 +12,8 @@ cyhm-core = { version = "0.1.0", path = "../cyhm-core" }
 futures-util = "0.3.34"
 nix = { version = "0.32.0", features = ["signal", "process", "hostname"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["full"] }
 
 [dev-dependencies]
