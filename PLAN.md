@@ -94,16 +94,16 @@ focus changes during processing.
 
 **Merged into `main` 2026-12-01** (fast-forward).
 
-After milestones 1 and 2 pass: fast-forward `main` and push to the Forgejo
-remote (`origin`, on the tailnet).
+After milestones 1 and 2 pass: fast-forward `main` and push to `origin`
+(Forgejo on the tailnet at the time; GitHub since 2026-12-09).
 
-## 4. Automated tests for the tricky parts ✅ (CI unverified)
+## 4. Automated tests for the tricky parts ✅
 
 **Landed 2026-11-30.** Pipeline and backends tests as listed below; they run in
 about 1.5 s and need no GPU or services. `cargo fmt` is adopted with
-`rustfmt.toml` (width 110, which matched the existing code). The workflow is in
-`.forgejo/workflows/ci.yml` but has not run: the repo is private and there was
-no Forgejo token on this machine to check for a runner with the `docker` label.
+`rustfmt.toml` (width 110, which matched the existing code). The workflow was
+written for Forgejo Actions and never ran there. The repo moved to GitHub on
+2026-12-09, where it is `.github/workflows/ci.yml` and passes.
 
 **Pipeline fallback** (`cyhm-core`, `tests/pipeline.rs`). Add `axum` as a
 dev-dependency and start mock `/audio/transcriptions` and `/chat/completions`
@@ -127,10 +127,9 @@ an answer instead of a cleanup. Cover:
 - Ollama load and unload requests hit a mock `/api/generate` with the right
   `keep_alive`.
 
-**CI.** A Forgejo Actions workflow (`.forgejo/workflows/ci.yml`) running
+**CI.** A GitHub Actions workflow (`.github/workflows/ci.yml`) running
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
-`cargo test`. Check first that the Forgejo instance has a runner; if not, this
-waits. (Decide on `cargo fmt`: the code is not rustfmt-clean today.)
+`cargo test`.
 
 ## 5. Android client
 
